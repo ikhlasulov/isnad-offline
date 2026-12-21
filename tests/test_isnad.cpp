@@ -179,6 +179,12 @@ void testSanitizers() {
           == L"Пророк, мир ему и благословение Аллаха (сидевший) сказал");
     CHECK(sanitizeTranslationText(L"Пророк \uFDFA , а мы")
           == L"Пророк, мир ему и благословение Аллаха, а мы");
+    CHECK(sanitizeTranslationText(L"Сказал: \uFDFA")
+          == L"Сказал: мир ему и благословение Аллаха");
+    CHECK(sanitizeTranslationText(L"Сказал — \uFDFA")
+          == L"Сказал — мир ему и благословение Аллаха");
+    CHECK(sanitizeTranslationText(L"Сказал. \uFDFA")
+          == L"Сказал. мир ему и благословение Аллаха");
 
     const std::wstring mixed =
         L"a\u200B\u200E\u00A0b\uFDFA\uFD3Fc\uFDFB\uFD3E";

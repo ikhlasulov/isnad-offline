@@ -218,8 +218,13 @@ const wchar_t kSalawatRu[] =
     L"\u0430\u0445\u0430";
 
 bool isOpenBeforeSalawat(wchar_t ch) {
-    const std::wstring opens = L"([{\u00AB\u2039\u201E\u201C\"'\u2014\u2013-:;";
+    const std::wstring opens = L"([{\u00AB\u2039\u201E\u201C\"'";
     return opens.find(ch) != std::wstring::npos;
+}
+
+bool isNoCommaBeforeSalawat(wchar_t ch) {
+    const std::wstring punctuation = L":;\u2014\u2013-.!?\u2026";
+    return punctuation.find(ch) != std::wstring::npos;
 }
 
 bool isCloseAfterSalawat(wchar_t ch) {
@@ -268,13 +273,13 @@ std::wstring applySalawatPunctuation(const std::wstring &text) {
         while (rs < seg.size() && isSalawatSpace(seg[rs])) ++rs;
         const wchar_t nxt = rs < seg.size() ? seg[rs] : L'\0';
         const bool addLead =
-            prev != L'\0' && prev != L',' && !isOpenBeforeSalawat(prev);
+            prev != L'\0' && prev != L','
+            && !isOpenBeforeSalawat(prev) && !isNoCommaBeforeSalawat(prev);
         const bool addTrail =
             nxt != L'\0' && nxt != L',' && !isCloseAfterSalawat(nxt);
         if (addLead) {
             out = left + L", ";
-        } else if (prev == L','
-                   || (prev != L'\0' && !isOpenBeforeSalawat(prev))) {
+        } else if (prev != L'\0' && !isOpenBeforeSalawat(prev)) {
             out = left + L" ";
         } else {
             out = left;

@@ -48,7 +48,8 @@ SALAWAT_AR = "صلى الله عليه وسلم"
 JALLA_AR = "جل جلاله"
 
 SALAWAT_TOKEN = "\x01"
-OPEN_BEFORE_SALAWAT = set("([{«‹„“\"'—–-:;")
+OPEN_BEFORE_SALAWAT = set("([{«‹„“\"'")
+NO_COMMA_BEFORE_SALAWAT = set(":;—–-.!?…")
 CLOSE_AFTER_SALAWAT = set(".,;:!?…)]}»›”\"'—–-([{«‹„“")
 OPENING_AFTER_SALAWAT = set("([{«‹„“")
 TIGHT_PUNCTUATION = set(".,;:!?…)]}»›”\"'")
@@ -70,12 +71,12 @@ def apply_salawat_punctuation(text: str) -> str:
         prev = left[-1] if left else ""
         right = seg.lstrip()
         nxt = right[0] if right else ""
-        add_lead = bool(prev) and prev != "," and prev not in OPEN_BEFORE_SALAWAT
+        add_lead = (bool(prev) and prev != ","
+                    and prev not in OPEN_BEFORE_SALAWAT
+                    and prev not in NO_COMMA_BEFORE_SALAWAT)
         add_trail = bool(nxt) and nxt != "," and nxt not in CLOSE_AFTER_SALAWAT
         if add_lead:
             out = left + ", "
-        elif prev == ",":
-            out = left + " "
         elif prev and prev not in OPEN_BEFORE_SALAWAT:
             out = left + " "
         else:
