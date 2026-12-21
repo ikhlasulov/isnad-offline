@@ -96,8 +96,7 @@ void gotoUpdateRange(HWND dlg, GotoContext *ctx, bool clampValue) {
     HWND edit = GetDlgItem(dlg, IDC_GOTO_HADITH);
     HWND spin = GetDlgItem(dlg, IDC_GOTO_HADITH_SPIN);
     SendMessageW(spin, UDM_SETRANGE32, 1, static_cast<LPARAM>(maxHadith));
-    const std::wstring hint =
-        L"Всего хадисов: " + std::to_wstring(maxHadith);
+    const std::wstring hint = L"от 1 до " + std::to_wstring(maxHadith);
     SetDlgItemTextW(dlg, IDC_GOTO_HINT, hint.c_str());
     if (clampValue) {
         BOOL ok = FALSE;
@@ -259,8 +258,8 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
                 parseBoundedInt(dlg, IDC_SET_TRANS_SIZE, 9, 16, transSize);
             if (!arabicOk || !transOk) {
                 MessageBoxW(dlg,
-                            L"Размер арабского текста должен быть от 18 до 40 pt,\n"
-                            L"размер текста перевода — от 9 до 16 pt.",
+                            L"Размер арабского текста должен быть от 18 до 40 пт,\n"
+                            L"размер текста перевода — от 9 до 16 пт.",
                             L"Настройки", MB_OK | MB_ICONWARNING);
                 HWND focus = GetDlgItem(
                     dlg, arabicOk ? IDC_SET_TRANS_SIZE : IDC_SET_ARABIC_SIZE);
@@ -315,13 +314,13 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
 
 struct AboutBooksContext {
     const DialogHost *host = nullptr;
-    HWND richEdit = nullptr;
+    HWND textEdit = nullptr;
     HFONT font = nullptr;
 };
 
 void setAboutBookText(HWND dlg, AboutBooksContext *ctx, int index) {
     (void)dlg;
-    if (!ctx || !ctx->richEdit || !ctx->host->data) return;
+    if (!ctx || !ctx->textEdit || !ctx->host->data) return;
     const std::vector<BookInfo> &books = ctx->host->data->books();
     if (index < 0 || index >= static_cast<int>(books.size())) return;
     const BookInfo &info = books[static_cast<size_t>(index)];
@@ -337,35 +336,9 @@ void setAboutBookText(HWND dlg, AboutBooksContext *ctx, int index) {
     text += L"Разделов: " + std::to_wstring(info.sectionCount)
         + L"\r\nХадисов: " + std::to_wstring(info.hadithCount)
         + L"\r\nИсточник: isnad.link";
-
-    SendMessageW(ctx->richEdit, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(ctx->richEdit, EM_SETREADONLY, FALSE, 0);
-    SendMessageW(ctx->richEdit, WM_SETTEXT, 0,
-                 reinterpret_cast<LPARAM>(text.c_str()));
-    SendMessageW(ctx->richEdit, EM_SETREADONLY, TRUE, 0);
-    if (ctx->font) {
-        SendMessageW(ctx->richEdit, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(ctx->font), TRUE);
-    }
-    CHARFORMAT2W cf{};
-    cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BACKCOLOR;
-    cf.dwEffects = 0;
-    cf.yHeight = 9 * 20;
-    cf.crTextColor = GetSysColor(COLOR_WINDOWTEXT);
-    cf.crBackColor = GetSysColor(COLOR_WINDOW);
-    wcsncpy(cf.szFaceName, L"Segoe UI", LF_FACESIZE - 1);
-    cf.szFaceName[LF_FACESIZE - 1] = L'\0';
-    SendMessageW(ctx->richEdit, EM_SETCHARFORMAT, SCF_ALL,
-                 reinterpret_cast<LPARAM>(&cf));
-    SendMessageW(ctx->richEdit, EM_SETBKGNDCOLOR, 0,
-                 GetSysColor(COLOR_WINDOW));
-    CHARRANGE start{0, 0};
-    SendMessageW(ctx->richEdit, EM_EXSETSEL, 0,
-                 reinterpret_cast<LPARAM>(&start));
-    SendMessageW(ctx->richEdit, EM_SCROLLCARET, 0, 0);
-    SendMessageW(ctx->richEdit, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(ctx->richEdit, nullptr, TRUE);
+    SetWindowTextW(ctx->textEdit, text.c_str());
+    SendMessageW(ctx->textEdit, EM_SETSEL, 0, 0);
+    SendMessageW(ctx->textEdit, WM_VSCROLL, SB_TOP, 0);
 }
 
 INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
@@ -373,30 +346,43 @@ INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
     AboutBooksContext *ctx = reinterpret_cast<AboutBooksContext *>(
         GetWindowLongPtrW(dlg, GWLP_USERDATA));
     switch (message) {
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        HWND control = reinterpret_cast<HWND>(lParam);
+        if (ctx && control == ctx->textEdit) {
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_WINDOW));
+        }
+        break;
+    }
     case WM_INITDIALOG: {
         ctx = reinterpret_cast<AboutBooksContext *>(lParam);
         SetWindowLongPtrW(dlg, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
-        HWND placeholder = GetDlgItem(dlg, IDC_ABOUT_BOOKS_TEXT);
-        RECT rc{};
-        if (placeholder) GetWindowRect(placeholder, &rc);
-        MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT *>(&rc), 2);
-        if (placeholder) DestroyWindow(placeholder);
-        HFONT dlgFont = reinterpret_cast<HFONT>(SendMessageW(
-            GetDlgItem(dlg, IDCANCEL), WM_GETFONT, 0, 0));
-        ctx->font = dlgFont;
-        ctx->richEdit = CreateWindowExW(
-            WS_EX_CLIENTEDGE, richEditClassName(), L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE
-                | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL,
-            rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, dlg,
-            reinterpret_cast<HMENU>(
-                static_cast<INT_PTR>(IDC_ABOUT_BOOKS_TEXT)),
-            ctx->host->instance, nullptr);
-        if (ctx->richEdit && dlgFont) {
-            SendMessageW(ctx->richEdit, WM_SETFONT,
-                         reinterpret_cast<WPARAM>(dlgFont), TRUE);
+        ctx->textEdit = GetDlgItem(dlg, IDC_ABOUT_BOOKS_TEXT);
+        if (ctx->textEdit) {
+            LONG_PTR exStyle = GetWindowLongPtrW(ctx->textEdit, GWL_EXSTYLE);
+            SetWindowLongPtrW(ctx->textEdit, GWL_EXSTYLE,
+                              exStyle | WS_EX_CLIENTEDGE);
+            SetWindowPos(ctx->textEdit, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+                             | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            NONCLIENTMETRICSW metrics{};
+            metrics.cbSize = sizeof(metrics);
+            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,
+                                      sizeof(metrics), &metrics, 0)) {
+                ctx->font = CreateFontIndirectW(&metrics.lfMessageFont);
+            }
+            HFONT dlgFont = ctx->font
+                ? ctx->font
+                : reinterpret_cast<HFONT>(SendMessageW(
+                      GetDlgItem(dlg, IDCANCEL), WM_GETFONT, 0, 0));
+            if (dlgFont) {
+                SendMessageW(ctx->textEdit, WM_SETFONT,
+                             reinterpret_cast<WPARAM>(dlgFont), TRUE);
+            }
         }
         HWND combo = GetDlgItem(dlg, IDC_ABOUT_BOOKS_COMBO);
         fillCombo(combo, bookTitles(*ctx->host->data), 0);
@@ -418,6 +404,12 @@ INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
         }
         break;
     }
+    case WM_DESTROY:
+        if (ctx && ctx->font) {
+            DeleteObject(ctx->font);
+            ctx->font = nullptr;
+        }
+        return FALSE;
     case WM_CLOSE:
         EndDialog(dlg, IDCANCEL);
         return TRUE;
@@ -430,11 +422,19 @@ INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
 // ---------------------------------------------------------------------------
 // About dialog
 
+struct AboutContext {
+    HFONT boldFont = nullptr;
+};
+
 INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
                            LPARAM lParam) {
-    (void)lParam;
+    AboutContext *ctx = reinterpret_cast<AboutContext *>(
+        GetWindowLongPtrW(dlg, GWLP_USERDATA));
     switch (message) {
     case WM_INITDIALOG: {
+        ctx = reinterpret_cast<AboutContext *>(lParam);
+        SetWindowLongPtrW(dlg, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
         if (HWND icon = GetDlgItem(dlg, IDC_ABOUT_ICON)) {
             HINSTANCE instance = reinterpret_cast<HINSTANCE>(
@@ -460,6 +460,21 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             L"Шрифт арабского текста: системный Tahoma.\r\n\r\n"
             L"Программа работает без интернета и не собирает данные.";
         SetDlgItemTextW(dlg, IDC_ABOUT_TEXT, text.c_str());
+        HFONT baseFont = reinterpret_cast<HFONT>(SendMessageW(
+            GetDlgItem(dlg, IDOK), WM_GETFONT, 0, 0));
+        if (baseFont) {
+            LOGFONTW log{};
+            if (GetObjectW(baseFont, sizeof(log), &log)) {
+                log.lfWeight = FW_BOLD;
+                ctx->boldFont = CreateFontIndirectW(&log);
+                if (ctx->boldFont) {
+                    SendMessageW(GetDlgItem(dlg, IDC_ABOUT_TITLE),
+                                 WM_SETFONT,
+                                 reinterpret_cast<WPARAM>(ctx->boldFont),
+                                 TRUE);
+                }
+            }
+        }
         if (HWND ok = GetDlgItem(dlg, IDOK)) SetFocus(ok);
         return FALSE;
     }
@@ -470,6 +485,12 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             return TRUE;
         }
         break;
+    case WM_DESTROY:
+        if (ctx && ctx->boldFont) {
+            DeleteObject(ctx->boldFont);
+            ctx->boldFont = nullptr;
+        }
+        return FALSE;
     case WM_CLOSE:
         EndDialog(dlg, IDCANCEL);
         return TRUE;
@@ -520,6 +541,7 @@ void showAboutBooksDialog(const DialogHost &host) {
 }
 
 void showAboutDialog(const DialogHost &host) {
+    AboutContext ctx;
     DialogBoxParamW(host.instance, MAKEINTRESOURCEW(IDD_ABOUT), host.owner,
-                    aboutProc, 0);
+                    aboutProc, reinterpret_cast<LPARAM>(&ctx));
 }

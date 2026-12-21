@@ -52,31 +52,39 @@ works without a network connection and does not collect any data.
 - **Reading layers**: Arabic and Russian can be enabled independently in any
   combination; at least one layer always stays on. Arabic size 18–40 pt,
   Russian size 9–16 pt.
-- **Section hierarchy**: sections are shown in canonical reading order with
-  nested chapters, including empty sections (marked as having no hadiths), and
-  the hadith title is shown in Arabic and Russian.
+- **Section tree**: sections are shown as a hierarchical `SysTreeView32`
+  built from `SectionInfo.depth` (full titles, no forced clipping, with
+  horizontal scrolling when needed), including empty sections; the filter
+  rebuilds the tree keeping matches and their ancestors. The section header
+  shows a short meta line, navigation buttons have fixed equal width, and the
+  hadith title is shown in Arabic and Russian.
 - **Arabic layout**: the reader wraps Arabic lines itself and keeps uniform
   line spacing on resize.
 - **Quranic signs and salawat**: unsupported signs are replaced with readable
   equivalents; the salawat sign is shown as «мир ему и благословение Аллаха»
   in Russian and «صلى الله عليه وسلم» in Arabic.
-- **Navigation sidebar**: book selector, section filter by number or name
-  with a live count, quick hadith jump, previous/next section buttons and
-  example search queries — all built from standard system controls.
+- **Navigation sidebar**: book selector, `Разделы` heading, section filter by
+  number or name with a live `Показано: N из M` counter and the section tree;
+  previous/next section commands are duplicated in the `Сборник` menu, and
+  quick hadith jump lives in `Правка → Перейти к хадису…` (`Ctrl+G`).
 - **Search** across Russian, Arabic or both languages and across all books:
   case-insensitive Russian search with `ё` = `е`; Arabic search ignores
   diacritics, tatweel, alef/yeh/teh-marbuta variants and Arabic-Indic digits.
   Multiple words are combined with AND in any order. Snippets show the match
   in `«…»`; opening a result goes to the hadith in the reader and highlights
-  the query words using system highlight colours.
+  the query words using system highlight colours. Before the first search the
+  results area shows a hint and a standard `SysLink` with three example
+  queries; the result count is shown only in the status bar.
 - **Go to hadith** (`Ctrl+G`) with book list and hadith range validation.
 - **Settings** and the last reading position are saved atomically to
   `%APPDATA%\Isnad\settings.json`. The environment variable
   `ISNAD_OFFLINE_DATA_DIR` overrides the directory for portable or test runs.
 - **About collections** dialog with descriptions of all nine books.
-- **Native interface**: menu, text buttons, `SysTabControl32`,
-  `SysListView32`, status bar and resource dialogs. System colours, system
-  font and system theme are used; there is no custom drawing, owner-draw
+- **Native interface**: menu, `SysTabControl32` on the dialog face colour,
+  `SysTreeView32`, `SysListView32`, `SysLink`, RichEdit, status bar and
+  resource dialogs (including a read-only `EDIT` in “About collections”).
+  System colours, system font and system theme are used; there are no button
+  bars under the menu, no white page panels, no custom drawing, owner-draw
   controls or HTML/WebView engine.
 - **Privacy**: no telemetry, no account and no network access.
 
@@ -85,6 +93,14 @@ works without a network connection and does not collect any data.
 | Reading | Search |
 |---|---|
 | ![Reading](README/main.png) | ![Search](README/search.png) |
+
+| Highlight | Settings |
+|---|---|
+| ![Highlight](README/highlight.png) | ![Settings](README/settings.png) |
+
+| Go to hadith | About collections |
+|---|---|
+| ![Go to hadith](README/goto.png) | ![About collections](README/about-books.png) |
 
 ## Installation
 
@@ -130,7 +146,7 @@ Settings are stored in `%APPDATA%\Isnad`. Override the folder with the
 | `Ctrl+F` | Show the Search tab and focus the query field |
 | `F1` | About the program |
 | `Tab` / `Shift+Tab` | Move focus between controls |
-| `Enter` | In the query field: start search; in the section filter or quick-jump fields: open the first match / entered hadith; in the results list: open the selected result |
+| `Enter` | In the query field: start search; in the section filter: open the first match; in the results list: open the selected result; on a `SysLink` example: run that example search |
 | Double-click | Open a search result or a section |
 
 ## Building from source
@@ -176,8 +192,10 @@ make test
 ```
 
 Expected result: `47955 passed, 0 failed`. `./test-wine.sh` also launches the
-application in Wine/Xvfb and writes `tests/out/app.png` and
-`tests/out/search.png`.
+application in Wine/Xvfb (with the classic Wine appearance: winecfg → Desktop
+Integration → No Theme) and writes `tests/out/` screenshots: reading, section
+tree filter, search empty state, search results, no results, highlight,
+settings, go-to, about collections and about.
 
 ## Data
 

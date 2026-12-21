@@ -21,8 +21,10 @@ struct SearchJob;
 
 // Main window built exclusively from standard Windows controls. See
 // IMPORTANT.md: no owner-drawn controls, custom colours or custom icons.
-// The reading and search pages follow a sidebar + content layout: a narrow
-// left column with grouped navigation/options and a wide main area.
+// The reading tab follows a classic Windows Help layout: a navigation sidebar
+// on the left (book combo, filter, hierarchical section tree) and the
+// document on the right; the search tab is a full-width query/scope/results
+// page with a standard SysLink empty state.
 class MainWindow {
 public:
     MainWindow(HINSTANCE instance, AppSettings *settings, HadithData *data,
@@ -35,6 +37,8 @@ public:
     HWND hwnd() const { return m_hwnd; }
 
 private:
+    enum class SearchState { Idle, Running, Found, Empty };
+
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam,
                                        LPARAM lParam);
 
@@ -53,21 +57,24 @@ private:
     void layout();
     void layoutReading(const RECT &inner);
     void layoutSearch(const RECT &inner);
-    void updateReadingColumns();
     void updateSearchColumns();
     void updateTabVisibility();
+    void updateSearchVisibility();
+    void setSearchState(SearchState state);
     void showTab(int index, bool focusTab);
     void updateMenuChecks();
+    void updateMenuState();
     void updateReadingCombos();
     void updateStatusBar();
     void refreshWindowTitle();
     void populateBookCombo();
     void populateSearchLanguage();
-    void populateSectionList();
+    void populateSectionTree();
     void applySectionFilter(const std::wstring &text, bool updateEdit);
     bool isSectionVisible(int number) const;
-    int sectionNumberForRow(int row) const;
-    void refreshSectionListSelection();
+    HTREEITEM treeItemForSection(int number) const;
+    HTREEITEM treeParentItem(HTREEITEM item) const;
+    void refreshSectionTreeSelection();
     void updateSectionHeader();
     void updateSectionNavButtons();
 
@@ -90,7 +97,6 @@ private:
     void maybeLoadMoreHadiths();
     void showGotoDialog();
     void showSettingsDialog();
-    void quickGoto();
     void setLayers(bool arabic, bool translation);
     void runSearchExample(const wchar_t *query);
     void doSearch();
@@ -120,55 +126,38 @@ private:
     HMENU m_menu = nullptr;
     HWND m_hwnd = nullptr;
     HWND m_tab = nullptr;
-    HWND m_pagePanel = nullptr;
+    HWND m_tabBack = nullptr;
     HWND m_status = nullptr;
 
     // Reading tab: sidebar.
-    HWND m_lblBook = nullptr;
+    HWND m_bookLabel = nullptr;
     HWND m_bookCombo = nullptr;
-    HWND m_grpSections = nullptr;
-    HWND m_ruleSections = nullptr;
+    HWND m_sectionsHeading = nullptr;
+    HWND m_filterLabel = nullptr;
     HWND m_sectionFilterEdit = nullptr;
     HWND m_sectionCount = nullptr;
-    HWND m_sectionList = nullptr;
-    HWND m_grpQuick = nullptr;
-    HWND m_ruleQuick = nullptr;
-    HWND m_quickHadith = nullptr;
-    HWND m_quickGo = nullptr;
+    HWND m_sectionTree = nullptr;
 
     // Reading tab: main area.
     HWND m_sectionTitle = nullptr;
     HWND m_sectionMeta = nullptr;
     HWND m_btnPrevSection = nullptr;
     HWND m_btnNextSection = nullptr;
-    HWND m_lblLayers = nullptr;
-    HWND m_chkArabic = nullptr;
-    HWND m_chkTranslation = nullptr;
-    HWND m_readSeparator = nullptr;
     HWND m_reader = nullptr;
 
-    // Search tab: sidebar.
-    HWND m_grpSearchSource = nullptr;
-    HWND m_ruleSearchSource = nullptr;
-    HWND m_lblSearchLanguage = nullptr;
-    HWND m_searchLanguage = nullptr;
-    HWND m_grpSearchHow = nullptr;
-    HWND m_ruleSearchHow = nullptr;
-    HWND m_searchHelp = nullptr;
-    HWND m_grpSearchExamples = nullptr;
-    HWND m_ruleSearchExamples = nullptr;
-    HWND m_exampleButtons[3] = {nullptr, nullptr, nullptr};
-
-    // Search tab: main area.
+    // Search tab: one full-width column.
     HWND m_lblQuery = nullptr;
     HWND m_searchEdit = nullptr;
     HWND m_searchButton = nullptr;
-    HWND m_searchCount = nullptr;
+    HWND m_searchScopeLabel = nullptr;
+    HWND m_searchLanguage = nullptr;
+    HWND m_searchHint = nullptr;
+    HWND m_searchEmpty = nullptr;
+    HWND m_searchExamplesLink = nullptr;
     HWND m_searchList = nullptr;
 
     HFONT m_font = nullptr;
     HFONT m_boldFont = nullptr;
-    HFONT m_titleFont = nullptr;
     std::wstring m_systemFace = L"Segoe UI";
     bool m_richEditReady = false;
 
@@ -176,7 +165,7 @@ private:
     int m_tabIndex = 0;
     int m_lastWrapWidth = 0;
     int m_minTrackWidth = 720;
-    int m_minTrackHeight = 560;
+    int m_minTrackHeight = 500;
 
     Section m_currentSection;
     std::vector<const SectionInfo *> m_bookSections;
@@ -188,7 +177,7 @@ private:
     int m_currentHadith = 0;
     bool m_hasSection = false;
     bool m_suppressSelection = false;
-    bool m_suppressListEvents = false;
+    bool m_suppressTreeEvents = false;
     bool m_suppressFilterEvents = false;
     int m_highlightSection = 0;
     int m_highlightHadith = 0;
@@ -200,6 +189,7 @@ private:
     std::vector<int> m_lastHadithByBook;
     std::mt19937 m_rng;
 
+    SearchState m_searchState = SearchState::Idle;
     std::wstring m_lastSearchQuery;
     std::string m_lastSearchQueryUtf8;
     std::vector<SearchResult> m_searchResults;

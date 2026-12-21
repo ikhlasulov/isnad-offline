@@ -26,13 +26,23 @@ const UINT kSearchDoneMessage = WM_APP + 42;
 const UINT kSearchProgressMessage = WM_APP + 43;
 const UINT kLazyLoadMessage = WM_APP + 41;
 
-const wchar_t *const kSearchHelpText =
-    L"Несколько слов через пробел — найдутся все, в любом порядке.\r\n"
-    L"Регистр и ё/е не важны. Часть слова тоже подойдёт: "
-    L"«милость» найдёт «Милостивый».\r\n"
-    L"Арабский текст ищется без учёта огласовок и татвиля.";
+const wchar_t *const kSearchHint =
+    L"Несколько слов через пробел — должны встретиться все. "
+    L"Регистр и «ё/е» не важны; арабский текст ищется без огласовок.";
+const wchar_t *const kSearchPrompt =
+    L"Введите слово или фразу и нажмите „Найти“.";
+const wchar_t *const kSearchBusy = L"Поиск…";
+const wchar_t *const kSearchNotFound =
+    L"Ничего не найдено. Измените запрос или выберите другой язык поиска.";
+const wchar_t *const kSearchExamplesLink =
+    L"Например: <a href=\"#0\">милость</a> · "
+    L"<a href=\"#1\">терпение</a> · <a href=\"#2\">Аллах</a>";
 const wchar_t *const kSearchExamples[3] = {L"милость", L"терпение",
                                            L"Аллах"};
+
+#ifndef WC_LINK
+#define WC_LINK L"SysLink"
+#endif
 const wchar_t *const kSearchLanguageItems[3] = {L"Русский", L"Арабский",
                                                 L"Оба языка"};
 
@@ -50,23 +60,6 @@ void setControlText(HWND control, const std::wstring &text) {
     if (!control) return;
     if (controlText(control) == text) return;
     SetWindowTextW(control, text.c_str());
-}
-
-void setButtonChecked(HWND control, bool checked) {
-    if (!control) return;
-    SendMessageW(control, BM_SETCHECK,
-                 checked ? BST_CHECKED : BST_UNCHECKED, 0);
-}
-
-std::wstring layerSummary(bool arabic, bool translation) {
-    std::wstring summary;
-    auto add = [&summary](const wchar_t *label) {
-        if (!summary.empty()) summary += L", ";
-        summary += label;
-    };
-    if (arabic) add(L"арабский");
-    if (translation) add(L"перевод");
-    return summary;
 }
 
 int measureTextWidth(HDC dc, HFONT font, const std::wstring &text) {
@@ -96,37 +89,15 @@ int measureWrappedHeight(HDC dc, HFONT font, const std::wstring &text,
     return std::max(1, static_cast<int>(rc.bottom - rc.top));
 }
 
-void addListColumn(HWND list, int index, const wchar_t *title, int width) {
+void addListColumn(HWND list, int index, const wchar_t *title, int width,
+                   int fmt = LVCFMT_LEFT) {
     LVCOLUMNW column{};
     column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT | LVCF_SUBITEM;
     column.pszText = const_cast<wchar_t *>(title);
     column.cx = width;
-    column.fmt = LVCFMT_LEFT;
+    column.fmt = fmt;
     column.iSubItem = index;
     ListView_InsertColumn(list, index, &column);
-}
-
-void addListRow(HWND list, int row, const std::vector<std::wstring> &values) {
-    if (!list || values.empty()) return;
-    LVITEMW item{};
-    item.mask = LVIF_TEXT;
-    item.iItem = row;
-    item.iSubItem = 0;
-    item.pszText = const_cast<wchar_t *>(values[0].c_str());
-    ListView_InsertItem(list, &item);
-    for (size_t i = 1; i < values.size(); ++i) {
-        ListView_SetItemText(list, row, static_cast<int>(i),
-                             const_cast<wchar_t *>(values[i].c_str()));
-    }
-}
-
-std::wstring hadithWord(int count) {
-    const int mod100 = count % 100;
-    const int mod10 = count % 10;
-    if (mod100 >= 11 && mod100 <= 14) return L"хадисов";
-    if (mod10 == 1) return L"хадис";
-    if (mod10 >= 2 && mod10 <= 4) return L"хадиса";
-    return L"хадисов";
 }
 
 // Posts a BN_CLICKED notification for refData when Enter is pressed in a
@@ -158,6 +129,44 @@ LRESULT CALLBACK readerSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
         RemoveWindowSubclass(hwnd, &readerSubclassProc, idSubClass);
     }
     return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+HTREEITEM findTreeItemByParam(HWND tree, HTREEITEM item, int target) {
+    while (item) {
+        TVITEMW tv{};
+        tv.mask = TVIF_PARAM;
+        tv.hItem = item;
+        if (TreeView_GetItem(tree, &tv)
+            && static_cast<int>(tv.lParam) == target) {
+            return item;
+        }
+        HTREEITEM child = TreeView_GetChild(tree, item);
+        if (child) {
+            HTREEITEM found = findTreeItemByParam(tree, child, target);
+            if (found) return found;
+        }
+        item = TreeView_GetNextSibling(tree, item);
+    }
+    return nullptr;
+}
+
+void expandTreeBranch(HWND tree, HTREEITEM item) {
+    int guard = 0;
+    while (item && guard++ < 64) {
+        TreeView_Expand(tree, item, TVE_EXPAND);
+        item = TreeView_GetParent(tree, item);
+    }
+}
+
+void expandAllTreeItems(HWND tree, HTREEITEM item) {
+    while (item) {
+        HTREEITEM child = TreeView_GetChild(tree, item);
+        if (child) {
+            TreeView_Expand(tree, item, TVE_EXPAND);
+            expandAllTreeItems(tree, child);
+        }
+        item = TreeView_GetNextSibling(tree, item);
+    }
 }
 
 }  // namespace
@@ -349,8 +358,7 @@ void MainWindow::onDestroy() {
         m_searchJob = nullptr;
     }
     saveWindowState();
-    if (m_titleFont && m_titleFont != m_font) DeleteObject(m_titleFont);
-    if (m_boldFont && m_boldFont != m_font && m_boldFont != m_titleFont) {
+    if (m_boldFont && m_boldFont != m_font) {
         DeleteObject(m_boldFont);
     }
     if (m_font
@@ -360,7 +368,6 @@ void MainWindow::onDestroy() {
     }
     m_font = nullptr;
     m_boldFont = nullptr;
-    m_titleFont = nullptr;
     m_hwnd = nullptr;
     m_menu = nullptr;
 }
@@ -377,11 +384,12 @@ void MainWindow::onSize(int width, int height) {
 }
 
 void MainWindow::createControls() {
-    auto createButton = [this](int id, const wchar_t *text) {
+    auto createButton = [this](int id, const wchar_t *text,
+                               bool defaultButton = false) {
         return CreateWindowExW(
             0, L"BUTTON", text,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS
-                | BS_PUSHBUTTON,
+                | (defaultButton ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
             0, 0, 0, 0, m_hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), m_instance,
             nullptr);
@@ -400,12 +408,12 @@ void MainWindow::createControls() {
     }
     TabCtrl_SetCurSel(m_tab, m_tabIndex);
 
-    // Standard static control gives the tab pages an opaque system window
-    // background without any custom painting.
-    m_pagePanel = CreateWindowExW(
+    // Empty standard static keeps the page surface in the system dialog face
+    // colour (no white page panel); it sits behind all page controls.
+    m_tabBack = CreateWindowExW(
         0, L"STATIC", L"",
-        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SS_WHITERECT, 0, 0, 0, 0,
-        m_hwnd, nullptr, m_instance, nullptr);
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SS_LEFT | SS_NOPREFIX,
+        0, 0, 0, 0, m_hwnd, nullptr, m_instance, nullptr);
 
     auto createStatic = [this](const wchar_t *text, DWORD style, int id = 0) {
         return CreateWindowExW(
@@ -414,17 +422,6 @@ void MainWindow::createControls() {
             m_hwnd,
             id ? reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)) : nullptr,
             m_instance, nullptr);
-    };
-
-    // Sidebar sections use a bold heading and a standard etched separator
-    // instead of an extra group box, so the page stays clean and nothing
-    // overlaps the content inside a section.
-    auto createSection = [this, &createStatic](const wchar_t *text,
-                                               HWND &rule) {
-        HWND heading = createStatic(
-            text, SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE);
-        rule = createStatic(L"", SS_ETCHEDHORZ);
-        return heading;
     };
 
     auto createEdit = [this](int id, const wchar_t *cue, int limit,
@@ -457,50 +454,35 @@ void MainWindow::createControls() {
             nullptr);
     };
 
-    auto createCheck = [this](int id, const wchar_t *text) {
-        return CreateWindowExW(
-            0, L"BUTTON", text,
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS
-                | BS_AUTOCHECKBOX,
-            0, 0, 0, 0, m_hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), m_instance,
-            nullptr);
-    };
-
     // Reading tab: sidebar ---------------------------------------------------
-    m_lblBook = createStatic(L"Сборник:", SS_LEFT | SS_NOPREFIX
-                                          | SS_CENTERIMAGE);
+    m_bookLabel = createStatic(L"Сборник:", SS_LEFT | SS_NOPREFIX
+                                            | SS_CENTERIMAGE,
+                               IDC_BOOK_LABEL);
     m_bookCombo = createCombo(IDC_BOOK_COMBO);
-    m_grpSections = createSection(L"Разделы сборника", m_ruleSections);
+    m_sectionsHeading =
+        createStatic(L"Разделы", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
+                     IDC_SECTIONS_HEADING);
+    m_filterLabel =
+        createStatic(L"Фильтр:", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
+                     IDC_FILTER_LABEL);
     m_sectionFilterEdit = createEdit(
-        IDC_SECTION_FILTER, L"Фильтр: номер или название", 80, false);
+        IDC_SECTION_FILTER, L"номер или название", 80, false);
     if (m_sectionFilterEdit) {
         SetWindowSubclass(m_sectionFilterEdit, &enterSubclassProc, 1,
                           IDC_SECTION_FILTER_ACTIVATE);
     }
-    m_sectionCount = createStatic(L"Разделов: 0",
+    m_sectionCount = createStatic(L"",
                                   SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE
                                       | SS_ENDELLIPSIS,
                                   IDC_SECTION_COUNT);
-    m_sectionList = CreateWindowExW(
-        WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | LVS_REPORT
-            | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+    m_sectionTree = CreateWindowExW(
+        WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS
+            | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_HASLINES
+            | TVS_SHOWSELALWAYS,
         0, 0, 0, 0, m_hwnd,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION_LIST)),
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION_TREE)),
         m_instance, nullptr);
-    ListView_SetExtendedListViewStyle(
-        m_sectionList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    addListColumn(m_sectionList, 0, L"№", 44);
-    addListColumn(m_sectionList, 1, L"Раздел", 200);
-    addListColumn(m_sectionList, 2, L"Хадисов", 62);
-
-    m_grpQuick = createSection(L"Быстрый переход", m_ruleQuick);
-    m_quickHadith = createEdit(IDC_QUICK_HADITH, L"хадис", 5, true);
-    if (m_quickHadith) {
-        SetWindowSubclass(m_quickHadith, &enterSubclassProc, 1, IDC_QUICK_GO);
-    }
-    m_quickGo = createButton(IDC_QUICK_GO, L"Открыть");
 
     // Reading tab: main area ------------------------------------------------
     m_sectionTitle = createStatic(L"", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE
@@ -511,33 +493,11 @@ void MainWindow::createControls() {
                                  IDC_SECTION_META);
     m_btnPrevSection = createButton(IDC_READ_PREV, L"‹ Раздел");
     m_btnNextSection = createButton(IDC_READ_NEXT, L"Раздел ›");
-    m_lblLayers =
-        createStatic(L"Вид:", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
-                     IDC_LABEL_LAYERS);
-    m_chkArabic = createCheck(IDC_CHECK_ARABIC, L"Арабский");
-    m_chkTranslation = createCheck(IDC_CHECK_TRANSLATION, L"Перевод");
-    m_readSeparator = createStatic(L"", SS_ETCHEDHORZ, IDC_READ_SEPARATOR);
 
     const RECT emptyReaderRect{0, 0, 0, 0};
     m_reader = createReaderWindow(emptyReaderRect, true);
 
-    // Search tab: sidebar ---------------------------------------------------
-    m_grpSearchSource = createSection(L"Где искать", m_ruleSearchSource);
-    m_lblSearchLanguage = createStatic(
-        L"Язык:", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
-        IDC_LABEL_SEARCH_LANGUAGE);
-    m_searchLanguage = createCombo(IDC_SEARCH_LANGUAGE);
-    m_grpSearchHow = createSection(L"Как искать", m_ruleSearchHow);
-    m_searchHelp = createStatic(kSearchHelpText, SS_LEFT | SS_NOPREFIX,
-                                IDC_SEARCH_HELP);
-    m_grpSearchExamples =
-        createSection(L"Примеры запросов", m_ruleSearchExamples);
-    for (int i = 0; i < 3; ++i) {
-        m_exampleButtons[i] =
-            createButton(IDC_SEARCH_EXAMPLE1 + i, kSearchExamples[i]);
-    }
-
-    // Search tab: main area -------------------------------------------------
+    // Search tab: one full-width column -------------------------------------
     m_lblQuery =
         createStatic(L"Найти:", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
                      IDC_LABEL_QUERY);
@@ -547,17 +507,22 @@ void MainWindow::createControls() {
         SetWindowSubclass(m_searchEdit, &enterSubclassProc, 1,
                           IDC_SEARCH_BUTTON);
     }
-    m_searchButton = CreateWindowExW(
-        0, L"BUTTON", L"Найти",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS
-            | BS_DEFPUSHBUTTON,
-        0, 0, 0, 0, m_hwnd,
-        reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SEARCH_BUTTON)),
+    m_searchButton = createButton(IDC_SEARCH_BUTTON, L"Найти", true);
+    m_searchScopeLabel = createStatic(
+        L"Язык:", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE,
+        IDC_LABEL_SEARCH_LANGUAGE);
+    m_searchLanguage = createCombo(IDC_SEARCH_LANGUAGE);
+    m_searchHint = createStatic(kSearchHint, SS_LEFT | SS_NOPREFIX,
+                                IDC_SEARCH_HINT);
+    m_searchEmpty = createStatic(kSearchPrompt, SS_LEFT | SS_NOPREFIX,
+                                 IDC_SEARCH_EMPTY);
+    m_searchExamplesLink = CreateWindowExW(
+        0, WC_LINK, kSearchExamplesLink,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 0, 0, 0,
+        m_hwnd,
+        reinterpret_cast<HMENU>(
+            static_cast<INT_PTR>(IDC_SEARCH_EXAMPLES_LINK)),
         m_instance, nullptr);
-    m_searchCount = createStatic(L"Введите запрос для поиска",
-                                 SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE
-                                     | SS_ENDELLIPSIS,
-                                 IDC_SEARCH_COUNT);
     m_searchList = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | LVS_REPORT
@@ -568,8 +533,8 @@ void MainWindow::createControls() {
     m_hasVirtualSearchList = m_searchList != nullptr;
     ListView_SetExtendedListViewStyle(
         m_searchList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    addListColumn(m_searchList, 0, L"Сборник", 170);
-    addListColumn(m_searchList, 1, L"Хадис", 70);
+    addListColumn(m_searchList, 0, L"Сборник", 180);
+    addListColumn(m_searchList, 1, L"Хадис", 52, LVCFMT_RIGHT);
     addListColumn(m_searchList, 2, L"Язык", 70);
     addListColumn(m_searchList, 3, L"Фрагмент", 400);
 
@@ -657,19 +622,12 @@ void MainWindow::applyFonts() {
     m_boldFont = CreateFontIndirectW(&boldLog);
     if (!m_boldFont) m_boldFont = m_font;
 
-    LOGFONTW titleLog = baseLog;
-    titleLog.lfWeight = FW_BOLD;
-    if (titleLog.lfHeight != 0) titleLog.lfHeight = titleLog.lfHeight * 4 / 3;
-    m_titleFont = CreateFontIndirectW(&titleLog);
-    if (!m_titleFont) m_titleFont = m_boldFont;
-
     HWND controls[] = {
-        m_tab, m_status, m_lblBook, m_bookCombo, m_sectionFilterEdit,
-        m_sectionCount, m_sectionList, m_quickHadith, m_quickGo,
-        m_sectionTitle, m_sectionMeta, m_btnPrevSection, m_btnNextSection,
-        m_lblLayers, m_chkArabic, m_chkTranslation, m_reader,
-        m_lblSearchLanguage, m_searchLanguage, m_searchHelp, m_lblQuery,
-        m_searchEdit, m_searchButton, m_searchCount, m_searchList,
+        m_tab, m_status, m_bookLabel, m_bookCombo, m_filterLabel,
+        m_sectionFilterEdit, m_sectionCount, m_sectionTree, m_sectionMeta,
+        m_btnPrevSection, m_btnNextSection, m_reader, m_lblQuery,
+        m_searchEdit, m_searchButton, m_searchScopeLabel, m_searchLanguage,
+        m_searchHint, m_searchEmpty, m_searchExamplesLink, m_searchList,
     };
     for (HWND control : controls) {
         if (control) {
@@ -677,69 +635,44 @@ void MainWindow::applyFonts() {
                          TRUE);
         }
     }
-    HWND boldControls[] = {
-        m_grpSections, m_grpQuick, m_grpSearchSource,
-        m_grpSearchHow, m_grpSearchExamples,
-    };
+    HWND boldControls[] = {m_sectionsHeading, m_sectionTitle};
     for (HWND control : boldControls) {
         if (control) {
             SendMessageW(control, WM_SETFONT,
                          reinterpret_cast<WPARAM>(m_boldFont), TRUE);
         }
     }
-    for (HWND control : m_exampleButtons) {
-        if (control) {
-            SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(m_font),
-                         TRUE);
-        }
-    }
-    if (m_sectionTitle) {
-        SendMessageW(m_sectionTitle, WM_SETFONT,
-                     reinterpret_cast<WPARAM>(m_titleFont), TRUE);
-    }
 }
 
 void MainWindow::applyTabOrder() {
     // Rebuild the page z-order from bottom to top. The tab control window
-    // covers the whole tab rectangle, so it sits at the very bottom with the
-    // opaque page panel right above it; headings and labels go above the
-    // panel, interactive controls on top. Keyboard traversal follows z-order
-    // from top to bottom, so interactive controls are raised in reverse tab
-    // order.
+    // covers the whole tab rectangle, so it sits at the very bottom; the
+    // grey page background and labels go above it, interactive controls on
+    // top. Keyboard traversal follows z-order from top to bottom, so
+    // interactive controls are raised in reverse tab order.
     std::vector<HWND> bottomToTop;
     auto add = [&bottomToTop](HWND w) {
         if (w) bottomToTop.push_back(w);
     };
     add(m_tab);
-    add(m_pagePanel);
-    add(m_ruleSections);
-    add(m_ruleQuick);
-    add(m_ruleSearchSource);
-    add(m_ruleSearchHow);
-    add(m_ruleSearchExamples);
-    add(m_grpSections);
-    add(m_grpQuick);
-    add(m_grpSearchSource);
-    add(m_grpSearchHow);
-    add(m_grpSearchExamples);
-    add(m_lblBook);
+    add(m_tabBack);
+    add(m_bookLabel);
+    add(m_sectionsHeading);
+    add(m_filterLabel);
+    add(m_sectionCount);
     add(m_sectionTitle);
     add(m_sectionMeta);
-    add(m_sectionCount);
-    add(m_readSeparator);
-    add(m_lblLayers);
     add(m_lblQuery);
-    add(m_lblSearchLanguage);
-    add(m_searchHelp);
-    add(m_searchCount);
+    add(m_searchScopeLabel);
+    add(m_searchHint);
+    add(m_searchEmpty);
     HWND interactive[] = {
-        m_bookCombo, m_sectionFilterEdit, m_sectionList, m_quickHadith,
-        m_quickGo, m_btnPrevSection, m_btnNextSection, m_chkArabic,
-        m_chkTranslation, m_reader, m_searchEdit, m_searchLanguage,
-        m_searchButton, m_exampleButtons[0], m_exampleButtons[1],
-        m_exampleButtons[2], m_searchList,
+        m_bookCombo, m_sectionFilterEdit, m_sectionTree, m_btnPrevSection,
+        m_btnNextSection, m_reader, m_searchEdit, m_searchLanguage,
+        m_searchButton, m_searchExamplesLink, m_searchList,
     };
-    for (auto it = std::rbegin(interactive); it != std::rend(interactive); ++it) {
+    for (auto it = std::rbegin(interactive); it != std::rend(interactive);
+         ++it) {
         add(*it);
     }
     for (HWND control : bottomToTop) {
@@ -748,21 +681,45 @@ void MainWindow::applyTabOrder() {
     }
 }
 
+void MainWindow::updateSearchVisibility() {
+    const bool search = m_tabIndex == 1;
+    const bool showList = search && m_searchState == SearchState::Found;
+    const bool showEmpty = search && m_searchState != SearchState::Found;
+    const bool showLink = search && m_searchState == SearchState::Idle;
+    if (m_searchList) {
+        ShowWindow(m_searchList, showList ? SW_SHOW : SW_HIDE);
+    }
+    if (m_searchEmpty) {
+        ShowWindow(m_searchEmpty, showEmpty ? SW_SHOW : SW_HIDE);
+    }
+    if (m_searchExamplesLink) {
+        ShowWindow(m_searchExamplesLink, showLink ? SW_SHOW : SW_HIDE);
+    }
+}
+
+void MainWindow::setSearchState(SearchState state) {
+    m_searchState = state;
+    if (m_searchEmpty) {
+        const wchar_t *text = kSearchPrompt;
+        if (state == SearchState::Running) text = kSearchBusy;
+        else if (state == SearchState::Empty) text = kSearchNotFound;
+        setControlText(m_searchEmpty, text);
+    }
+    updateSearchVisibility();
+    layout();
+    updateStatusBar();
+}
+
 void MainWindow::updateTabVisibility() {
     const bool reading = m_tabIndex == 0;
     HWND readingControls[] = {
-        m_lblBook, m_bookCombo, m_grpSections, m_ruleSections,
-        m_sectionFilterEdit, m_sectionCount, m_sectionList, m_grpQuick,
-        m_ruleQuick, m_quickHadith, m_quickGo, m_sectionTitle, m_sectionMeta,
-        m_btnPrevSection, m_btnNextSection, m_lblLayers, m_chkArabic,
-        m_chkTranslation, m_readSeparator, m_reader,
+        m_bookLabel, m_bookCombo, m_sectionsHeading, m_filterLabel,
+        m_sectionFilterEdit, m_sectionCount, m_sectionTree, m_sectionTitle,
+        m_sectionMeta, m_btnPrevSection, m_btnNextSection, m_reader,
     };
     HWND searchControls[] = {
-        m_grpSearchSource, m_ruleSearchSource, m_lblSearchLanguage,
-        m_searchLanguage, m_grpSearchHow, m_ruleSearchHow, m_searchHelp,
-        m_grpSearchExamples, m_ruleSearchExamples, m_exampleButtons[0],
-        m_exampleButtons[1], m_exampleButtons[2], m_lblQuery, m_searchEdit,
-        m_searchButton, m_searchCount, m_searchList,
+        m_lblQuery, m_searchEdit, m_searchButton, m_searchScopeLabel,
+        m_searchLanguage, m_searchHint,
     };
     for (HWND control : readingControls) {
         if (control) ShowWindow(control, reading ? SW_SHOW : SW_HIDE);
@@ -770,6 +727,7 @@ void MainWindow::updateTabVisibility() {
     for (HWND control : searchControls) {
         if (control) ShowWindow(control, reading ? SW_HIDE : SW_SHOW);
     }
+    updateSearchVisibility();
 }
 
 void MainWindow::layout() {
@@ -787,10 +745,22 @@ void MainWindow::layout() {
     MoveWindow(m_status, 0, height - statusHeight, width, statusHeight, TRUE);
 
     const int tabX = sx(8);
-    const int tabY = sx(4);
+    const int tabY = sx(6);
     const int tabW = std::max(sx(100), width - tabX * 2);
-    const int tabH = std::max(sx(100), height - statusHeight - tabY - sx(4));
+    const int tabH = std::max(sx(100), height - statusHeight - tabY - sx(6));
     MoveWindow(m_tab, tabX, tabY, tabW, tabH, TRUE);
+    RECT firstTab{};
+    TabCtrl_GetItemRect(m_tab, 0, &firstTab);
+    POINT bgTopLeft{0, firstTab.bottom};
+    POINT bgBottomRight{tabW, tabH};
+    MapWindowPoints(m_tab, m_hwnd, &bgTopLeft, 1);
+    MapWindowPoints(m_tab, m_hwnd, &bgBottomRight, 1);
+    if (m_tabBack) {
+        MoveWindow(m_tabBack, bgTopLeft.x, bgTopLeft.y,
+                   std::max(1, static_cast<int>(bgBottomRight.x - bgTopLeft.x)),
+                   std::max(1, static_cast<int>(bgBottomRight.y - bgTopLeft.y)),
+                   TRUE);
+    }
 
     RECT content{0, 0, tabW, tabH};
     TabCtrl_AdjustRect(m_tab, FALSE, &content);
@@ -803,15 +773,12 @@ void MainWindow::layout() {
     const int ch =
         std::max(sx(50), static_cast<int>(content.bottom - content.top));
 
-    if (m_pagePanel) MoveWindow(m_pagePanel, cx, cy, cw, ch, TRUE);
-
     layoutReading(RECT{cx, cy, cx + cw, cy + ch});
     layoutSearch(RECT{cx, cy, cx + cw, cy + ch});
-    updateReadingColumns();
     updateSearchColumns();
 
     m_minTrackWidth = sx(720);
-    m_minTrackHeight = sx(560);
+    m_minTrackHeight = sx(500);
 }
 
 void MainWindow::layoutReading(const RECT &inner) {
@@ -823,101 +790,78 @@ void MainWindow::layoutReading(const RECT &inner) {
 
     HDC dc = GetDC(m_hwnd);
     const int fontHeight = dc ? measureFontHeight(dc, m_font) : sx(15);
-    const int titleFontHeight =
-        dc ? measureFontHeight(dc, m_titleFont) : sx(22);
-    const int headingH = dc ? measureFontHeight(dc, m_boldFont) : fontHeight;
-    const int label2W =
-        dc ? measureTextWidth(dc, m_font, L"Вид:") + sx(6) : sx(38);
-    const int checkGlyphW = GetSystemMetrics(SM_CXMENUCHECK) + sx(8);
-    int checkW[2] = {sx(72), sx(68)};
+    const int headingH = dc ? measureFontHeight(dc, m_boldFont) : sx(17);
+    const int bookLabelW =
+        dc ? measureTextWidth(dc, m_font, L"Сборник:") + sx(7) : sx(62);
+    const int filterLabelW =
+        dc ? measureTextWidth(dc, m_font, L"Фильтр:") + sx(7) : sx(55);
+    int maxBigLabelW = sx(80);
     if (dc) {
-        checkW[0] = measureTextWidth(dc, m_font, L"Арабский") + checkGlyphW;
-        checkW[1] = measureTextWidth(dc, m_font, L"Перевод") + checkGlyphW;
+        const int total = std::max(
+            1, static_cast<int>(m_bookSections.size()));
+        const std::wstring totalText = std::to_wstring(total);
+        const int prevW = measureTextWidth(
+            dc, m_font, L"‹ Раздел " + totalText);
+        const int nextW = measureTextWidth(
+            dc, m_font, L"Раздел " + totalText + L" ›");
+        maxBigLabelW = std::max(prevW, nextW);
     }
     if (dc) ReleaseDC(m_hwnd, dc);
 
-    const int pad = sx(8);
-    const int gap = sx(8);
-    const int rowH = std::max(sx(22), fontHeight + sx(6));
-    const int editH = rowH;
-    const int btnH = std::max(sx(24), fontHeight + sx(9));
-    const int ruleH = sx(2);
-    const int sectionInset = headingH + sx(3) + ruleH + sx(6);
-    const int labelH = fontHeight + sx(2);
+    const int pad = sx(11);
+    const int gap = sx(7);
+    const int gapSide = sx(11);
+    const int controlH = std::max(sx(23), fontHeight + sx(8));
 
-    // Left sidebar: book choice, section filter/list and quick goto.
+    // Left sidebar: book combo, heading, filter, counter, section tree.
     const int sideX = x + pad;
-    const int sideW = std::clamp(static_cast<int>(w * 26 / 100), sx(250),
-                                 sx(320));
+    const int sideW = std::clamp(static_cast<int>(w * 28 / 100), sx(250),
+                                 sx(340));
     const int sideTop = y + pad;
     const int sideBottom = y + h - pad;
-    const int innerX = sideX;
-    const int innerW = sideW;
+    MoveWindow(m_bookLabel, sideX, sideTop, bookLabelW, controlH, TRUE);
+    MoveWindow(m_bookCombo, sideX + bookLabelW, sideTop,
+               std::max(sx(80), sideW - bookLabelW), sx(200), TRUE);
 
-    MoveWindow(m_lblBook, innerX, sideTop, innerW, labelH, TRUE);
-    const int bookComboY = sideTop + labelH + sx(2);
-    MoveWindow(m_bookCombo, innerX, bookComboY, innerW, sx(200), TRUE);
+    const int headingY = sideTop + controlH + gapSide;
+    MoveWindow(m_sectionsHeading, sideX, headingY, sideW, headingH, TRUE);
 
-    const int quickH = sectionInset + editH;
-    const int quickY = sideBottom - quickH;
-    const int sectionsY = bookComboY + rowH + gap;
-    const int sectionsBottom = quickY - gap;
+    const int filterY = headingY + headingH + gap;
+    MoveWindow(m_filterLabel, sideX, filterY, filterLabelW, controlH, TRUE);
+    MoveWindow(m_sectionFilterEdit, sideX + filterLabelW, filterY,
+               std::max(sx(60), sideW - filterLabelW), controlH, TRUE);
 
-    MoveWindow(m_grpSections, innerX, sectionsY, innerW, headingH, TRUE);
-    MoveWindow(m_ruleSections, innerX, sectionsY + headingH + sx(3), innerW,
-               ruleH, TRUE);
-    const int filterY = sectionsY + sectionInset;
-    MoveWindow(m_sectionFilterEdit, innerX, filterY, innerW, editH, TRUE);
-    const int countY = filterY + editH + sx(4);
+    const int countY = filterY + controlH + sx(4);
     const int countH = fontHeight + sx(2);
-    MoveWindow(m_sectionCount, innerX, countY, innerW, countH, TRUE);
-    const int listY = countY + countH + sx(4);
-    const int listH = std::max(sx(60), sectionsBottom - listY);
-    MoveWindow(m_sectionList, innerX, listY, innerW, listH, TRUE);
+    MoveWindow(m_sectionCount, sideX, countY, sideW, countH, TRUE);
 
-    MoveWindow(m_grpQuick, innerX, quickY, innerW, headingH, TRUE);
-    MoveWindow(m_ruleQuick, innerX, quickY + headingH + sx(3), innerW,
-               ruleH, TRUE);
-    const int qy = quickY + sectionInset;
-    const int quickEditW = sx(84);
-    int qx = innerX;
-    MoveWindow(m_quickHadith, qx, qy, quickEditW, editH, TRUE);
-    qx += quickEditW + sx(6);
-    MoveWindow(m_quickGo, qx, qy + (editH - btnH) / 2,
-               std::max(sx(52), innerX + innerW - qx), btnH, TRUE);
+    const int treeY = countY + countH + gap;
+    const int treeH = std::max(sx(80), sideBottom - treeY);
+    MoveWindow(m_sectionTree, sideX, treeY, sideW, treeH, TRUE);
 
-    // Main area: section header with navigation, reading options, reader.
-    const int mainX = sideX + sideW + sx(10);
+    // Main area: section header with fixed-width navigation, reader.
+    const int mainX = sideX + sideW + gapSide;
     const int mainW = std::max(sx(200), x + w - pad - mainX);
     const int rightEdge = mainX + mainW;
     const int top = y + pad;
-    const int navW = sx(104);
-    const int titleH = titleFontHeight + sx(2);
+    const int titleH = headingH + sx(2);
     const int metaH = fontHeight + sx(2);
-    const int headerH = std::max(btnH, titleH + sx(1) + metaH);
-    const int btnY = top + (headerH - btnH) / 2;
+    const int headerH = std::max(controlH, titleH + sx(1) + metaH);
+    const int navW = std::max(sx(75), maxBigLabelW + sx(24));
+    const int btnY = top + (headerH - controlH) / 2;
     const int nextX = rightEdge - navW;
     const int prevX = nextX - gap - navW;
     const int titleW = std::max(sx(100), prevX - gap - mainX);
 
     MoveWindow(m_sectionTitle, mainX, top, titleW, titleH, TRUE);
-    MoveWindow(m_sectionMeta, mainX, top + titleH + sx(1), titleW, metaH, TRUE);
-    MoveWindow(m_btnPrevSection, prevX, btnY, navW, btnH, TRUE);
-    MoveWindow(m_btnNextSection, nextX, btnY, navW, btnH, TRUE);
+    MoveWindow(m_sectionMeta, mainX, top + titleH + sx(1), titleW, metaH,
+               TRUE);
+    MoveWindow(m_btnPrevSection, prevX, btnY, navW, controlH, TRUE);
+    MoveWindow(m_btnNextSection, nextX, btnY, navW, controlH, TRUE);
 
-    const int layersY = top + headerH + sx(10);
-    int cursor = mainX;
-    MoveWindow(m_lblLayers, cursor, layersY, label2W, rowH, TRUE);
-    cursor += label2W;
-    MoveWindow(m_chkArabic, cursor, layersY, checkW[0], rowH, TRUE);
-    cursor += checkW[0] + gap;
-    MoveWindow(m_chkTranslation, cursor, layersY, checkW[1], rowH, TRUE);
-
-    const int separatorY = layersY + rowH + sx(6);
-    MoveWindow(m_readSeparator, mainX, separatorY, mainW, sx(2), TRUE);
-    const int readerTop = separatorY + sx(2) + sx(6);
-    MoveWindow(m_reader, mainX, readerTop, mainW,
-               std::max(sx(120), y + h - pad - readerTop), TRUE);
+    const int readerY = top + headerH + gapSide;
+    MoveWindow(m_reader, mainX, readerY, mainW,
+               std::max(sx(120), y + h - pad - readerY), TRUE);
 }
 
 void MainWindow::layoutSearch(const RECT &inner) {
@@ -929,95 +873,72 @@ void MainWindow::layoutSearch(const RECT &inner) {
 
     HDC dc = GetDC(m_hwnd);
     const int fontHeight = dc ? measureFontHeight(dc, m_font) : sx(15);
-    const int headingH = dc ? measureFontHeight(dc, m_boldFont) : fontHeight;
-    const int labelQW =
-        dc ? measureTextWidth(dc, m_font, L"Найти:") + sx(6) : sx(58);
-
-    const int pad = sx(8);
-    const int gap = sx(8);
-    const int rowH = std::max(sx(22), fontHeight + sx(6));
-    const int editH = rowH;
-    const int btnH = std::max(sx(24), fontHeight + sx(9));
-    const int ruleH = sx(2);
-    const int sectionInset = headingH + sx(3) + ruleH + sx(6);
-
-    // Left sidebar: where to search, help, examples.
-    const int sideX = x + pad;
-    const int sideW = std::clamp(static_cast<int>(w * 22 / 100), sx(235),
-                                 sx(290));
-    const int innerX = sideX;
-    const int innerW = sideW;
-    const int labelH = fontHeight + sx(2);
-    const int sourceH = sectionInset + labelH + sx(2) + editH;
-    const int helpH = dc ? measureWrappedHeight(
-                               dc, m_font, std::wstring(kSearchHelpText),
-                               innerW)
-                         : sx(60);
-    if (dc) ReleaseDC(m_hwnd, dc);
-    const int howH = sectionInset + helpH;
-    const int exGap = sx(4);
-
-    int gy = y + pad;
-    MoveWindow(m_grpSearchSource, innerX, gy, innerW, headingH, TRUE);
-    MoveWindow(m_ruleSearchSource, innerX, gy + headingH + sx(3), innerW,
-               ruleH, TRUE);
-    MoveWindow(m_lblSearchLanguage, innerX, gy + sectionInset, innerW,
-               labelH, TRUE);
-    MoveWindow(m_searchLanguage, innerX,
-               gy + sectionInset + labelH + sx(2), innerW, sx(160), TRUE);
-    gy += sourceH + gap;
-
-    MoveWindow(m_grpSearchHow, innerX, gy, innerW, headingH, TRUE);
-    MoveWindow(m_ruleSearchHow, innerX, gy + headingH + sx(3), innerW,
-               ruleH, TRUE);
-    MoveWindow(m_searchHelp, innerX, gy + sectionInset, innerW, helpH, TRUE);
-    gy += howH + gap;
-
-    MoveWindow(m_grpSearchExamples, innerX, gy, innerW, headingH, TRUE);
-    MoveWindow(m_ruleSearchExamples, innerX, gy + headingH + sx(3), innerW,
-               ruleH, TRUE);
-    for (int i = 0; i < 3; ++i) {
-        MoveWindow(m_exampleButtons[i], innerX,
-                   gy + sectionInset + i * (btnH + exGap), innerW, btnH, TRUE);
+    const int queryLabelW =
+        dc ? measureTextWidth(dc, m_font, L"Найти:") + sx(7) : sx(53);
+    const int scopeLabelW =
+        dc ? measureTextWidth(dc, m_font, L"Язык:") + sx(7) : sx(47);
+    int maxScopeW = sx(120);
+    if (dc) {
+        for (const wchar_t *item : kSearchLanguageItems) {
+            maxScopeW = std::max(maxScopeW,
+                                 measureTextWidth(dc, m_font, item));
+        }
     }
+    const int buttonTextW = dc
+        ? std::max(measureTextWidth(dc, m_font, L"Найти"),
+                   measureTextWidth(dc, m_font, L"Отмена"))
+        : sx(60);
+    const int hintH = dc ? std::max(fontHeight + sx(2),
+                                    measureWrappedHeight(dc, m_font,
+                                                         kSearchHint, w - sx(22)))
+                         : sx(20);
+    int emptyH = fontHeight + sx(2);
+    if (dc && m_searchEmpty) {
+        emptyH = std::max(fontHeight + sx(2),
+                          measureWrappedHeight(dc, m_font,
+                                               controlText(m_searchEmpty),
+                                               w - sx(22)));
+    }
+    if (dc) ReleaseDC(m_hwnd, dc);
 
-    // Main area: query row, result count, results list.
-    const int mainX = sideX + sideW + sx(10);
-    const int mainW = std::max(sx(240), x + w - pad - mainX);
-    const int rightEdge = mainX + mainW;
+    const int pad = sx(11);
+    const int gap = sx(7);
+    const int controlH = std::max(sx(23), fontHeight + sx(8));
+    const int cx = x + pad;
+    const int contentW = std::max(sx(200), w - pad * 2);
+    const int rightEdge = cx + contentW;
     const int top = y + pad;
-    const int buttonW = sx(92);
-    const int rowHeight = std::max(rowH, btnH);
 
-    MoveWindow(m_lblQuery, mainX, top, labelQW, rowH, TRUE);
-    const int editX = mainX + labelQW;
-    const int editW = std::max(sx(140), rightEdge - buttonW - gap - editX);
-    MoveWindow(m_searchEdit, editX, top + (rowHeight - editH) / 2, editW,
-               editH, TRUE);
-    MoveWindow(m_searchButton, rightEdge - buttonW,
-               top + (rowHeight - btnH) / 2, buttonW, btnH, TRUE);
+    // 1. Query row.
+    const int buttonW = std::max(sx(75), buttonTextW + sx(24));
+    MoveWindow(m_lblQuery, cx, top, queryLabelW, controlH, TRUE);
+    const int editX = cx + queryLabelW;
+    const int editW =
+        std::max(sx(140), rightEdge - buttonW - gap - editX);
+    MoveWindow(m_searchEdit, editX, top, editW, controlH, TRUE);
+    MoveWindow(m_searchButton, rightEdge - buttonW, top, buttonW, controlH,
+               TRUE);
 
-    const int countY = top + rowHeight + sx(6);
-    const int countH = fontHeight + sx(2);
-    MoveWindow(m_searchCount, mainX, countY, mainW, countH, TRUE);
-    const int listTop = countY + countH + sx(4);
-    MoveWindow(m_searchList, mainX, listTop, mainW,
-               std::max(sx(100), y + h - pad - listTop), TRUE);
-}
+    // 2. Scope row.
+    const int scopeY = top + controlH + gap;
+    const int scopeComboW =
+        std::max(sx(180), static_cast<int>(maxScopeW * 130 / 100));
+    MoveWindow(m_searchScopeLabel, cx, scopeY, scopeLabelW, controlH, TRUE);
+    MoveWindow(m_searchLanguage, cx + scopeLabelW, scopeY,
+               std::min(scopeComboW, contentW - scopeLabelW), sx(160), TRUE);
 
-void MainWindow::updateReadingColumns() {
-    if (!m_sectionList) return;
-    RECT rc{};
-    GetClientRect(m_sectionList, &rc);
-    const int listW = std::max(sx(120), static_cast<int>(rc.right - rc.left)
-                                            - GetSystemMetrics(SM_CXVSCROLL)
-                                            - sx(4));
-    const int narrow = sx(36);
-    const int count = sx(64);
-    ListView_SetColumnWidth(m_sectionList, 0, narrow);
-    ListView_SetColumnWidth(m_sectionList, 1,
-                            std::max(sx(60), listW - narrow - count));
-    ListView_SetColumnWidth(m_sectionList, 2, count);
+    // 3. Short hint.
+    const int hintY = scopeY + controlH + sx(4);
+    MoveWindow(m_searchHint, cx, hintY, contentW, hintH, TRUE);
+
+    // 4. Results area: list or empty state with SysLink examples.
+    const int resultsY = hintY + hintH + gap;
+    const int resultsH = std::max(sx(80), y + h - pad - resultsY);
+    MoveWindow(m_searchList, cx, resultsY, contentW, resultsH, TRUE);
+    MoveWindow(m_searchEmpty, cx, resultsY + sx(2), contentW, emptyH, TRUE);
+    const int linkH = fontHeight + sx(8);
+    MoveWindow(m_searchExamplesLink, cx, resultsY + sx(2) + emptyH + gap,
+               contentW, linkH, TRUE);
 }
 
 void MainWindow::updateSearchColumns() {
@@ -1027,9 +948,20 @@ void MainWindow::updateSearchColumns() {
     const int listW = std::max(sx(240), static_cast<int>(rc.right - rc.left)
                                              - GetSystemMetrics(SM_CXVSCROLL)
                                              - sx(4));
-    const int bookW = std::min(sx(190), listW / 4);
-    const int hadithW = sx(68);
-    const int langW = sx(72);
+    HDC dc = GetDC(m_hwnd);
+    int maxBookW = sx(130);
+    if (dc && m_data) {
+        for (const BookInfo &info : m_data->books()) {
+            maxBookW = std::max(
+                maxBookW, measureTextWidth(dc, m_font, wide(info.title)));
+        }
+    }
+    if (dc) ReleaseDC(m_hwnd, dc);
+    const int bookW =
+        std::clamp(static_cast<int>(maxBookW * 130 / 100), sx(110),
+                   sx(300));
+    const int hadithW = sx(52);
+    const int langW = sx(70);
     ListView_SetColumnWidth(m_searchList, 0, bookW);
     ListView_SetColumnWidth(m_searchList, 1, hadithW);
     ListView_SetColumnWidth(m_searchList, 2, langW);
@@ -1044,14 +976,14 @@ void MainWindow::showTab(int index, bool focusTab) {
     if (m_settings) m_settings->activeTab = index;
     updateTabVisibility();
     layout();
-    if (m_pagePanel) InvalidateRect(m_pagePanel, nullptr, TRUE);
+    updateStatusBar();
     RedrawWindow(m_hwnd, nullptr, nullptr,
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
                      | RDW_UPDATENOW);
     if (focusTab) {
         if (index == 0) {
             if (m_reader && m_hasSection) SetFocus(m_reader);
-            else if (m_sectionList) SetFocus(m_sectionList);
+            else if (m_sectionTree) SetFocus(m_sectionTree);
         } else if (m_searchEdit) {
             SetFocus(m_searchEdit);
         }
@@ -1069,6 +1001,35 @@ void MainWindow::updateMenuChecks() {
         menu, IDM_VIEW_TRANSLATION,
         MF_BYCOMMAND
             | (m_settings->showTranslation ? MF_CHECKED : MF_UNCHECKED));
+    updateMenuState();
+}
+
+void MainWindow::updateMenuState() {
+    if (!m_hwnd) return;
+    HMENU menu = GetMenu(m_hwnd);
+    if (!menu) return;
+    const int totalSections = m_hasBook
+        ? static_cast<int>(m_bookSections.size())
+        : 0;
+    const bool hasBook = m_hasBook && m_currentBookNumber > 0;
+    EnableMenuItem(menu, IDM_PREV_BOOK,
+                   MF_BYCOMMAND
+                       | ((hasBook && m_currentBookNumber > 1)
+                              ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_NEXT_BOOK,
+                   MF_BYCOMMAND
+                       | ((hasBook
+                           && m_currentBookNumber < HadithData::bookCount())
+                              ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_PREV_SECTION,
+                   MF_BYCOMMAND
+                       | ((hasBook && m_currentSectionNumber > 1)
+                              ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_NEXT_SECTION,
+                   MF_BYCOMMAND
+                       | ((hasBook && m_currentSectionNumber > 0
+                           && m_currentSectionNumber < totalSections)
+                              ? MF_ENABLED : MF_GRAYED));
 }
 
 void MainWindow::updateReadingCombos() {
@@ -1077,8 +1038,6 @@ void MainWindow::updateReadingCombos() {
         SendMessageW(m_bookCombo, CB_SETCURSEL,
                      static_cast<WPARAM>(m_currentBookNumber - 1), 0);
     }
-    setButtonChecked(m_chkArabic, m_settings->showArabic);
-    setButtonChecked(m_chkTranslation, m_settings->showTranslation);
 }
 
 void MainWindow::populateBookCombo() {
@@ -1096,47 +1055,91 @@ void MainWindow::populateBookCombo() {
     }
 }
 
-void MainWindow::populateSectionList() {
-    if (!m_sectionList) return;
-    const bool previous = m_suppressListEvents;
-    m_suppressListEvents = true;
-    ListView_DeleteAllItems(m_sectionList);
+void MainWindow::populateSectionTree() {
+    if (!m_sectionTree) return;
+    const bool previous = m_suppressTreeEvents;
+    m_suppressTreeEvents = true;
+    TreeView_DeleteAllItems(m_sectionTree);
     m_visibleSections.clear();
-    if (m_hasBook) {
-        for (const SectionInfo *info : m_bookSections) {
+
+    if (m_hasBook && !m_bookSections.empty()) {
+        const int count = static_cast<int>(m_bookSections.size());
+        std::vector<int> parentIndex(static_cast<size_t>(count), -1);
+        std::vector<int> stack;
+        for (int i = 0; i < count; ++i) {
+            const SectionInfo *info = m_bookSections[static_cast<size_t>(i)];
+            const int depth = info ? info->depth : 0;
+            while (!stack.empty()) {
+                const SectionInfo *top =
+                    m_bookSections[static_cast<size_t>(stack.back())];
+                if (top && top->depth < depth) break;
+                stack.pop_back();
+            }
+            if (!stack.empty()) parentIndex[static_cast<size_t>(i)] = stack.back();
+            stack.push_back(i);
+        }
+
+        std::vector<bool> matched(static_cast<size_t>(count), false);
+        std::vector<bool> included(static_cast<size_t>(count), false);
+        for (int i = 0; i < count; ++i) {
+            const SectionInfo *info = m_bookSections[static_cast<size_t>(i)];
             if (!info) continue;
-            const SectionInfo &section = *info;
-            const int number = section.number;
-            std::wstring title = wide(section.title);
+            bool match = true;
             if (!m_sectionFilter.empty()) {
                 std::wstring haystack =
-                    std::to_wstring(number) + L" " + title;
-                if (!section.arabicTitle.empty()) {
-                    haystack += L" " + wide(section.arabicTitle);
+                    std::to_wstring(info->number) + L" " + wide(info->title);
+                if (!info->arabicTitle.empty()) {
+                    haystack += L" " + wide(info->arabicTitle);
                 }
                 haystack = lowerWide(haystack);
-                if (haystack.find(m_sectionFilter) == std::wstring::npos) {
-                    continue;
+                match = haystack.find(m_sectionFilter) != std::wstring::npos;
+            }
+            matched[static_cast<size_t>(i)] = match;
+            if (match) {
+                m_visibleSections.push_back(info->number);
+                int ancestor = i;
+                while (ancestor >= 0) {
+                    included[static_cast<size_t>(ancestor)] = true;
+                    ancestor = parentIndex[static_cast<size_t>(ancestor)];
                 }
             }
-            if (section.depth > 0) {
-                title = std::wstring(
-                            static_cast<size_t>(std::min(section.depth, 8)) * 2,
-                            L' ')
-                    + title;
+        }
+
+        std::vector<HTREEITEM> items(static_cast<size_t>(count), nullptr);
+        for (int i = 0; i < count; ++i) {
+            if (!included[static_cast<size_t>(i)]) continue;
+            const SectionInfo *info = m_bookSections[static_cast<size_t>(i)];
+            if (!info) continue;
+            const std::wstring title = wide(info->title);
+            HTREEITEM parent = TVI_ROOT;
+            const int parentIdx = parentIndex[static_cast<size_t>(i)];
+            if (parentIdx >= 0
+                && parentIdx < count
+                && items[static_cast<size_t>(parentIdx)]) {
+                parent = items[static_cast<size_t>(parentIdx)];
             }
-            const int row = static_cast<int>(m_visibleSections.size());
-            std::vector<std::wstring> values = {
-                std::to_wstring(number), title,
-                std::to_wstring(section.hadithCount),
-            };
-            addListRow(m_sectionList, row, values);
-            LVITEMW item{};
-            item.mask = LVIF_PARAM;
-            item.iItem = row;
-            item.lParam = number;
-            ListView_SetItem(m_sectionList, &item);
-            m_visibleSections.push_back(number);
+            TVITEMW tv{};
+            tv.mask = TVIF_TEXT | TVIF_PARAM;
+            tv.pszText = const_cast<wchar_t *>(title.c_str());
+            tv.lParam = info->number;
+            TVINSERTSTRUCTW insert{};
+            insert.hParent = parent;
+            insert.hInsertAfter = TVI_LAST;
+            insert.item = tv;
+            items[static_cast<size_t>(i)] = TreeView_InsertItem(m_sectionTree,
+                                                                &insert);
+        }
+        if (!m_sectionFilter.empty()) {
+            // Expand all branches that contain matches to keep them visible.
+            expandAllTreeItems(m_sectionTree, TreeView_GetRoot(m_sectionTree));
+        } else {
+            HTREEITEM root = TreeView_GetRoot(m_sectionTree);
+            while (root) {
+                TreeView_Expand(m_sectionTree, root, TVE_EXPAND);
+                root = TreeView_GetNextSibling(m_sectionTree, root);
+            }
+            HTREEITEM current = treeItemForSection(m_currentSectionNumber);
+            if (current) expandTreeBranch(m_sectionTree, current);
         }
     }
     setControlText(m_sectionCount,
@@ -1145,7 +1148,7 @@ void MainWindow::populateSectionList() {
                        + std::to_wstring(m_hasBook
                                              ? m_bookSections.size()
                                              : 0));
-    m_suppressListEvents = previous;
+    m_suppressTreeEvents = previous;
 }
 
 void MainWindow::applySectionFilter(const std::wstring &text,
@@ -1158,8 +1161,8 @@ void MainWindow::applySectionFilter(const std::wstring &text,
     }
     if (normalized == m_sectionFilter) return;
     m_sectionFilter = normalized;
-    populateSectionList();
-    refreshSectionListSelection();
+    populateSectionTree();
+    refreshSectionTreeSelection();
 }
 
 bool MainWindow::isSectionVisible(int number) const {
@@ -1167,9 +1170,15 @@ bool MainWindow::isSectionVisible(int number) const {
                      number) != m_visibleSections.end();
 }
 
-int MainWindow::sectionNumberForRow(int row) const {
-    if (row < 0 || row >= static_cast<int>(m_visibleSections.size())) return 0;
-    return m_visibleSections[static_cast<size_t>(row)];
+HTREEITEM MainWindow::treeItemForSection(int number) const {
+    if (!m_sectionTree || number < 1) return nullptr;
+    return findTreeItemByParam(m_sectionTree,
+                               TreeView_GetRoot(m_sectionTree), number);
+}
+
+HTREEITEM MainWindow::treeParentItem(HTREEITEM item) const {
+    if (!m_sectionTree || !item) return nullptr;
+    return TreeView_GetParent(m_sectionTree, item);
 }
 
 const Section *MainWindow::currentSection() const {
@@ -1195,18 +1204,20 @@ void MainWindow::updateSectionHeader() {
     if (info) {
         meta += wide(info->title);
     }
-    const int total = info ? info->hadithCount : 0;
     const int sectionTotal = static_cast<int>(m_bookSections.size());
     meta += L" · раздел " + std::to_wstring(m_currentSectionNumber) + L" из "
         + std::to_wstring(sectionTotal);
-    if (section->hadiths.empty()) {
-        meta += L" · нет хадисов";
+    int sectionHadiths = static_cast<int>(section->hadiths.size());
+    if (m_currentSectionNumber >= 1
+        && m_currentSectionNumber <= static_cast<int>(m_bookSections.size())) {
+        const SectionInfo *sectionInfo =
+            m_bookSections[static_cast<size_t>(m_currentSectionNumber - 1)];
+        if (sectionInfo) sectionHadiths = sectionInfo->hadithCount;
+    }
+    if (sectionHadiths <= 0) {
+        meta += L" · хадисов нет";
     } else {
-        meta += L" · хадис " + std::to_wstring(m_currentHadith) + L" из "
-            + std::to_wstring(total);
-        meta += L" · в разделе "
-            + std::to_wstring(section->hadiths.size()) + L" "
-            + hadithWord(static_cast<int>(section->hadiths.size()));
+        meta += L" · хадисов: " + std::to_wstring(sectionHadiths);
     }
     setControlText(m_sectionMeta, meta);
 }
@@ -1237,6 +1248,7 @@ void MainWindow::updateSectionNavButtons() {
             EnableWindow(m_btnNextSection, FALSE);
         }
     }
+    updateMenuState();
 }
 
 void MainWindow::populateSearchLanguage() {
@@ -1252,25 +1264,32 @@ void MainWindow::populateSearchLanguage() {
 void MainWindow::updateStatusBar() {
     if (!m_status) return;
     std::wstring text;
-    if (m_hasBook) {
-        const BookInfo *info =
-            m_data ? m_data->bookInfo(m_currentBookNumber) : nullptr;
-        if (info) {
-            text = L"Сборник " + std::to_wstring(info->number) + L": "
-                + wide(info->title);
-        }
-        const Section *section = currentSection();
-        if (section) {
-            text += L" · Раздел " + std::to_wstring(m_currentSectionNumber)
-                + L": " + wide(section->title);
+    if (m_tabIndex == 0) {
+        if (m_hasSection) {
+            const BookInfo *info =
+                m_data ? m_data->bookInfo(m_currentBookNumber) : nullptr;
             if (m_currentHadith > 0 && info) {
-                text += L" · хадис " + std::to_wstring(m_currentHadith)
+                text = L"Хадис " + std::to_wstring(m_currentHadith)
                     + L" из " + std::to_wstring(info->hadithCount);
+            } else if (m_currentHadith <= 0 && currentSection()) {
+                text = L"Хадисов нет";
             }
         }
-        if (m_settings) {
-            text += L" · " + layerSummary(m_settings->showArabic,
-                                           m_settings->showTranslation);
+    } else {
+        switch (m_searchState) {
+        case SearchState::Idle:
+            text = L"Введите запрос";
+            break;
+        case SearchState::Running:
+            text = L"Поиск…";
+            break;
+        case SearchState::Found:
+            text = L"Найдено: "
+                + std::to_wstring(m_searchResults.size());
+            break;
+        case SearchState::Empty:
+            text = L"Ничего не найдено";
+            break;
         }
     }
     SendMessageW(m_status, SB_SETTEXTW, 0,
@@ -1283,34 +1302,31 @@ void MainWindow::refreshWindowTitle() {
     if (m_hasBook) {
         const BookInfo *info =
             m_data ? m_data->bookInfo(m_currentBookNumber) : nullptr;
-        if (info) title += L" — " + wide(info->title);
+        if (info && !info->title.empty()) {
+            title = wide(info->title) + L" — " + kWindowTitle;
+        }
     }
     SetWindowTextW(m_hwnd, title.c_str());
 }
 
-void MainWindow::refreshSectionListSelection() {
-    if (!m_sectionList || m_currentSectionNumber < 1) return;
-    const bool previous = m_suppressListEvents;
-    m_suppressListEvents = true;
-    int row = -1;
-    for (size_t i = 0; i < m_visibleSections.size(); ++i) {
-        if (m_visibleSections[i] == m_currentSectionNumber) {
-            row = static_cast<int>(i);
-            break;
-        }
+void MainWindow::refreshSectionTreeSelection() {
+    if (!m_sectionTree) return;
+    const bool previous = m_suppressTreeEvents;
+    m_suppressTreeEvents = true;
+    HTREEITEM item = nullptr;
+    if (m_currentSectionNumber >= 1
+        && (m_sectionFilter.empty()
+            || isSectionVisible(m_currentSectionNumber))) {
+        item = treeItemForSection(m_currentSectionNumber);
     }
-    if (row >= 0) {
-        ListView_SetItemState(m_sectionList, -1, 0,
-                              LVIS_SELECTED | LVIS_FOCUSED);
-        ListView_SetItemState(m_sectionList, row,
-                              LVIS_SELECTED | LVIS_FOCUSED,
-                              LVIS_SELECTED | LVIS_FOCUSED);
-        ListView_EnsureVisible(m_sectionList, row, FALSE);
+    if (item) {
+        expandTreeBranch(m_sectionTree, item);
+        TreeView_SelectItem(m_sectionTree, item);
+        TreeView_EnsureVisible(m_sectionTree, item);
     } else {
-        ListView_SetItemState(m_sectionList, -1, 0,
-                              LVIS_SELECTED | LVIS_FOCUSED);
+        TreeView_SelectItem(m_sectionTree, nullptr);
     }
-    m_suppressListEvents = previous;
+    m_suppressTreeEvents = previous;
 }
 
 RenderOptions MainWindow::renderOptions() const {
@@ -1375,7 +1391,7 @@ bool MainWindow::ensureBookLoaded(int book) {
               [](const SectionInfo *a, const SectionInfo *b) {
                   return a->number < b->number;
               });
-    populateSectionList();
+    populateSectionTree();
     if (m_bookCombo) {
         SendMessageW(m_bookCombo, CB_SETCURSEL,
                      static_cast<WPARAM>(book - 1), 0);
@@ -1517,7 +1533,7 @@ void MainWindow::openSection(int sectionNumber, int targetHadith,
         && m_sectionFilterEdit) {
         applySectionFilter(L"", true);
     } else {
-        refreshSectionListSelection();
+        refreshSectionTreeSelection();
     }
     refreshWindowTitle();
     updateStatusBar();
@@ -1668,36 +1684,6 @@ void MainWindow::showSettingsDialog() {
     saveSettings();
 }
 
-void MainWindow::quickGoto() {
-    if (!m_data) return;
-    const std::wstring text = trimWide(controlText(m_quickHadith));
-    const BookInfo *info = m_data->bookInfo(m_currentBookNumber);
-    const int maxHadith = info && info->hadithCount > 0 ? info->hadithCount : 1;
-    int hadith = 0;
-    bool valid = false;
-    if (!text.empty()) {
-        wchar_t *end = nullptr;
-        const long value = wcstol(text.c_str(), &end, 10);
-        if (end && *end == L'\0' && value >= 1 && value <= maxHadith) {
-            hadith = static_cast<int>(value);
-            valid = true;
-        }
-    }
-    if (!valid) {
-        const std::wstring message = L"Укажите номер хадиса от 1 до "
-            + std::to_wstring(maxHadith) + L" для выбранного сборника.";
-        MessageBoxW(m_hwnd, message.c_str(), L"Быстрый переход",
-                    MB_OK | MB_ICONINFORMATION);
-        if (m_quickHadith) {
-            SetFocus(m_quickHadith);
-            SendMessageW(m_quickHadith, EM_SETSEL, 0, -1);
-        }
-        return;
-    }
-    openHadith(m_currentBookNumber, hadith, L"", true);
-    if (m_reader) SetFocus(m_reader);
-}
-
 void MainWindow::openRandomHadith() {
     if (!m_data) return;
     int total = 0;
@@ -1753,8 +1739,9 @@ DWORD WINAPI MainWindow::searchThreadProc(LPVOID param) {
 void MainWindow::cancelSearch() {
     if (!m_searchJob) return;
     m_searchJob->cancelled.store(true);
-    setControlText(m_searchCount, L"Отмена поиска…");
-    if (m_searchButton) EnableWindow(m_searchButton, FALSE);
+    if (m_searchButton) {
+        EnableWindow(m_searchButton, FALSE);
+    }
 }
 
 void MainWindow::finishSearch(SearchJob *job) {
@@ -1778,34 +1765,31 @@ void MainWindow::finishSearch(SearchJob *job) {
         m_lastSearchQueryUtf8 = job->query;
         m_searchResults = std::move(job->results);
         const int total = static_cast<int>(m_searchResults.size());
-        m_suppressListEvents = true;
+        m_suppressTreeEvents = true;
         ListView_DeleteAllItems(m_searchList);
         if (m_hasVirtualSearchList) {
             ListView_SetItemCountEx(m_searchList, total,
                                     LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
             InvalidateRect(m_searchList, nullptr, TRUE);
         }
-        m_suppressListEvents = false;
-        std::wstring countText;
-        if (total == 0) {
-            countText = L"Ничего не найдено";
-        } else {
-            countText = L"Найдено: " + std::to_wstring(total);
-        }
-        setControlText(m_searchCount, countText);
+        m_suppressTreeEvents = false;
         updateSearchColumns();
+        setSearchState(total == 0 ? SearchState::Empty
+                                  : SearchState::Found);
+    } else if (cancelled) {
+        m_searchResults.clear();
+        ListView_SetItemCountEx(m_searchList, 0, 0);
+        m_lastSearchQuery.clear();
+        m_lastSearchQueryUtf8.clear();
+        setSearchState(SearchState::Idle);
     } else {
         m_searchResults.clear();
         ListView_SetItemCountEx(m_searchList, 0, 0);
-        if (cancelled) {
-            setControlText(m_searchCount, L"Поиск отменён");
-        } else {
-            const std::wstring message = L"Не удалось выполнить поиск.\n"
-                + (job->error.empty() ? std::wstring() : wide(job->error));
-            MessageBoxW(m_hwnd, message.c_str(), L"Поиск",
-                        MB_OK | MB_ICONWARNING);
-            setControlText(m_searchCount, L"");
-        }
+        setSearchState(SearchState::Idle);
+        const std::wstring message = L"Не удалось выполнить поиск.\n"
+            + (job->error.empty() ? std::wstring() : wide(job->error));
+        MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
+                    MB_OK | MB_ICONERROR);
     }
     delete job;
 }
@@ -1822,7 +1806,8 @@ void MainWindow::doSearch() {
         ListView_SetItemCountEx(m_searchList, 0, 0);
         m_lastSearchQuery.clear();
         m_lastSearchQueryUtf8.clear();
-        setControlText(m_searchCount, L"Введите запрос для поиска");
+        setSearchState(SearchState::Idle);
+        SetFocus(m_searchEdit);
         return;
     }
     const int sel = static_cast<int>(
@@ -1836,7 +1821,7 @@ void MainWindow::doSearch() {
     m_searchJob = job;
     m_searchResults.clear();
     ListView_SetItemCountEx(m_searchList, 0, 0);
-    setControlText(m_searchCount, L"Поиск…");
+    setSearchState(SearchState::Running);
     if (m_searchButton) {
         SetWindowTextW(m_searchButton, L"Отмена");
         EnableWindow(m_searchButton, TRUE);
@@ -1844,15 +1829,14 @@ void MainWindow::doSearch() {
     m_searchThread = CreateThread(nullptr, 0, &MainWindow::searchThreadProc,
                                   job, 0, nullptr);
     if (!m_searchThread) {
-        const DWORD code = GetLastError();
         m_searchJob = nullptr;
         delete job;
         if (m_searchButton) SetWindowTextW(m_searchButton, L"Найти");
+        setSearchState(SearchState::Idle);
         MessageBoxW(m_hwnd,
-                    (L"Не удалось запустить поток поиска (код "
-                     + std::to_wstring(code) + L").").c_str(),
-                    L"Поиск", MB_OK | MB_ICONERROR);
-        setControlText(m_searchCount, L"");
+                    L"Не удалось запустить поиск.\n"
+                    L"Закройте программу и запустите её снова.",
+                    kWindowTitle, MB_OK | MB_ICONERROR);
     }
 }
 
@@ -1892,6 +1876,14 @@ void MainWindow::executeCommand(int id) {
             openHadith(m_currentBookNumber + 1, 1, L"");
             if (m_tabIndex == 0 && m_reader) SetFocus(m_reader);
         }
+        break;
+    case IDM_PREV_SECTION:
+        navigateSection(-1);
+        if (m_tabIndex == 0 && m_reader) SetFocus(m_reader);
+        break;
+    case IDM_NEXT_SECTION:
+        navigateSection(1);
+        if (m_tabIndex == 0 && m_reader) SetFocus(m_reader);
         break;
     case IDM_RANDOM_HADITH:
         openRandomHadith();
@@ -1998,27 +1990,19 @@ LRESULT MainWindow::handleNotify(LPARAM lParam) {
         showTab(TabCtrl_GetCurSel(m_tab), true);
         return 0;
     }
-    if (header->hwndFrom == m_sectionList) {
-        if (header->code == LVN_ITEMCHANGED) {
-            if (m_suppressListEvents) return 0;
-            auto *changed = reinterpret_cast<NMLISTVIEW *>(lParam);
-            if ((changed->uChanged & LVIF_STATE)
-                && (changed->uNewState & LVIS_SELECTED)
-                && !(changed->uOldState & LVIS_SELECTED)) {
-                const int section = sectionNumberForRow(changed->iItem);
-                if (section > 0 && section != m_currentSectionNumber) {
-                    openSection(section, 0, L"", false);
-                }
-            }
-            return 0;
-        }
-        if (header->code == NM_DBLCLK) {
-            const int row =
-                ListView_GetNextItem(m_sectionList, -1, LVNI_SELECTED);
-            const int section = sectionNumberForRow(row);
-            if (section > 0) {
+    if (header->hwndFrom == m_sectionTree) {
+        if (header->code == TVN_SELCHANGEDW) {
+            if (m_suppressTreeEvents) return 0;
+            auto *changed = reinterpret_cast<NMTREEVIEWW *>(lParam);
+            HTREEITEM item = changed ? changed->itemNew.hItem : nullptr;
+            if (!item) return 0;
+            TVITEMW tv{};
+            tv.mask = TVIF_PARAM;
+            tv.hItem = item;
+            if (!TreeView_GetItem(m_sectionTree, &tv)) return 0;
+            const int section = static_cast<int>(tv.lParam);
+            if (section > 0 && section != m_currentSectionNumber) {
                 openSection(section, 0, L"", false);
-                if (m_reader) SetFocus(m_reader);
             }
             return 0;
         }
@@ -2078,6 +2062,17 @@ LRESULT MainWindow::handleNotify(LPARAM lParam) {
         }
         return 0;
     }
+    if (header->hwndFrom == m_searchExamplesLink
+        && (header->code == NM_CLICK || header->code == NM_RETURN)) {
+        auto *link = reinterpret_cast<NMLINK *>(lParam);
+        if (link) {
+            const int index = link->item.iLink;
+            if (index >= 0 && index < 3) {
+                runSearchExample(kSearchExamples[index]);
+            }
+        }
+        return 0;
+    }
     if (header->hwndFrom == m_reader) {
         if (header->code == EN_SELCHANGE) {
             updateHadithFromCaret();
@@ -2103,25 +2098,12 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_CTLCOLORBTN: {
         HDC dc = reinterpret_cast<HDC>(wParam);
         HWND control = reinterpret_cast<HWND>(lParam);
-        const bool onPage = control == m_pagePanel
-            || control == m_lblBook || control == m_grpSections
-            || control == m_ruleSections || control == m_grpQuick
-            || control == m_ruleQuick || control == m_sectionCount
-            || control == m_sectionTitle || control == m_sectionMeta
-            || control == m_lblLayers || control == m_chkArabic
-            || control == m_chkTranslation || control == m_readSeparator
-            || control == m_grpSearchSource || control == m_ruleSearchSource
-            || control == m_lblSearchLanguage || control == m_grpSearchHow
-            || control == m_ruleSearchHow || control == m_searchHelp
-            || control == m_grpSearchExamples
-            || control == m_ruleSearchExamples || control == m_lblQuery
-            || control == m_searchCount;
-        const int background = onPage ? COLOR_WINDOW : COLOR_BTNFACE;
-        SetBkColor(dc, GetSysColor(background));
+        SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
         SetTextColor(dc, GetSysColor(
             control && !IsWindowEnabled(control)
                 ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(background));
+        return reinterpret_cast<LRESULT>(
+            GetSysColorBrush(COLOR_BTNFACE));
     }
     case WM_SIZE:
         onSize(LOWORD(lParam), HIWORD(lParam));
@@ -2130,11 +2112,6 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         maybeLoadMoreHadiths();
         return 0;
     case kSearchProgressMessage:
-        if (m_searchJob && !m_searchJob->cancelled.load()) {
-            setControlText(m_searchCount,
-                           L"Поиск… (" + std::to_wstring(wParam) + L" из "
-                               + std::to_wstring(lParam) + L")");
-        }
         return 0;
     case kSearchDoneMessage:
         finishSearch(reinterpret_cast<SearchJob *>(lParam));
@@ -2171,10 +2148,6 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
-        if (id == IDC_QUICK_GO && notification == BN_CLICKED) {
-            quickGoto();
-            return 0;
-        }
         if (id == IDC_READ_PREV && notification == BN_CLICKED) {
             navigateSection(-1);
             if (m_reader) SetFocus(m_reader);
@@ -2183,11 +2156,6 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         if (id == IDC_READ_NEXT && notification == BN_CLICKED) {
             navigateSection(1);
             if (m_reader) SetFocus(m_reader);
-            return 0;
-        }
-        if (id >= IDC_SEARCH_EXAMPLE1 && id <= IDC_SEARCH_EXAMPLE3
-            && notification == BN_CLICKED) {
-            runSearchExample(kSearchExamples[id - IDC_SEARCH_EXAMPLE1]);
             return 0;
         }
         if (id == IDC_BOOK_COMBO && notification == CBN_SELCHANGE) {
@@ -2199,24 +2167,6 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 openHadith(book, 1, L"");
                 if (m_reader) SetFocus(m_reader);
             }
-            return 0;
-        }
-        if ((id == IDC_CHECK_ARABIC || id == IDC_CHECK_TRANSLATION)
-            && notification == BN_CLICKED) {
-            bool arabic = m_settings->showArabic;
-            bool translation = m_settings->showTranslation;
-            if (id == IDC_CHECK_ARABIC) arabic = !arabic;
-            else translation = !translation;
-            if (!arabic && !translation) {
-                MessageBeep(MB_OK);
-                updateReadingCombos();
-                return 0;
-            }
-            m_settings->showArabic = arabic;
-            m_settings->showTranslation = translation;
-            updateReadingCombos();
-            updateMenuChecks();
-            rerender(true);
             return 0;
         }
         if (id == IDC_SEARCH_LANGUAGE && notification == CBN_SELCHANGE) {
