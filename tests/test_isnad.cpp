@@ -377,6 +377,33 @@ void testData(const HadithData &data) {
     CHECK(!data.loadSection(0, 1, missingSection, &error));
     CHECK(!data.loadSection(10, 1, missingSection, &error));
     CHECK(!error.empty());
+
+    CHECK(data.sectionChunkCount(1, 3) == 3);
+    CHECK(data.sectionChunkCount(1, 0) == 0);
+    CHECK(data.sectionChunkCount(1, 9999) == 0);
+    Section chunk0, chunk1, chunk2;
+    CHECK(data.loadSectionChunk(1, 3, 0, chunk0, &error));
+    CHECK(data.loadSectionChunk(1, 3, 1, chunk1, &error));
+    CHECK(data.loadSectionChunk(1, 3, 2, chunk2, &error));
+    CHECK(chunk0.number == 3 && chunk0.hadiths.size() == 20);
+    CHECK(chunk1.number == 3 && chunk1.hadiths.size() == 20);
+    CHECK(chunk2.number == 3 && chunk2.hadiths.size() == 3);
+    if (bukhari.sections.size() > 2) {
+        const std::vector<Hadith> &full = bukhari.sections[2].hadiths;
+        if (full.size() >= 43 && chunk0.hadiths.size() == 20) {
+            CHECK(chunk0.hadiths.front().n == full.front().n);
+            CHECK(chunk0.hadiths.back().n == full[19].n);
+            CHECK(chunk1.hadiths.front().n == full[20].n);
+            CHECK(chunk1.hadiths.back().n == full[39].n);
+            CHECK(chunk2.hadiths.front().n == full[40].n);
+            CHECK(chunk2.hadiths.back().n == full.back().n);
+        }
+    }
+    Section badChunk;
+    CHECK(!data.loadSectionChunk(1, 3, -1, badChunk, &error));
+    CHECK(!data.loadSectionChunk(1, 3, 3, badChunk, &error));
+    CHECK(!data.loadSectionChunk(1, 9999, 0, badChunk, &error));
+    CHECK(!data.loadSectionChunk(0, 1, 0, badChunk, &error));
     bool sawFirst = false;
     for (const Section &section : bukhari.sections) {
         if (section.hadiths.empty()) continue;
@@ -525,6 +552,28 @@ void testRender() {
     const RenderDocument emptyDoc = buildRenderDocument(empty, options);
     CHECK(emptyDoc.hadiths.empty());
     CHECK(emptyDoc.text.find(L"нет хадисов") != std::wstring::npos);
+
+    // Incremental chunk documents concatenate to the same document as one
+    // built from the whole section.
+    Section partA = section;
+    partA.hadiths.assign(section.hadiths.begin(), section.hadiths.begin() + 1);
+    Section partB = section;
+    partB.hadiths.assign(section.hadiths.begin() + 1, section.hadiths.end());
+    RenderDocument combined = buildRenderDocument(partA, options);
+    const RenderDocument secondPart = buildRenderDocument(partB, options);
+    appendRenderDocument(combined, secondPart);
+    CHECK(combined.text == doc.text);
+    CHECK(combined.hadiths.size() == doc.hadiths.size());
+    CHECK(combined.paragraphs.size() == doc.paragraphs.size());
+    for (size_t i = 0;
+         i < combined.hadiths.size() && i < doc.hadiths.size(); ++i) {
+        CHECK(combined.hadiths[i].number == doc.hadiths[i].number);
+        CHECK(combined.hadiths[i].start == doc.hadiths[i].start);
+        CHECK(combined.hadiths[i].end == doc.hadiths[i].end);
+    }
+    CHECK(combined.rangeForHadith(1) != nullptr);
+    CHECK(combined.rangeForHadith(2) != nullptr);
+    CHECK(combined.rangeForHadith(3) == nullptr);
 }
 
 void testSearch(const HadithData &data) {

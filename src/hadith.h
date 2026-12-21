@@ -28,6 +28,8 @@ struct SectionInfo {
     int hadithCount = 0;
     int firstHadith = 0;
     int lastHadith = 0;
+    int firstChunk = 0;
+    int chunkCount = 0;
 };
 
 struct Hadith {
@@ -73,6 +75,10 @@ public:
     // Load only one section of a collection on demand.
     bool loadSection(int book, int number, Section &out,
                      std::string *error = nullptr) const;
+    // Lazy chunk API: one section is split into HADITHS_PER_CHUNK chunks.
+    int sectionChunkCount(int book, int number) const;
+    bool loadSectionChunk(int book, int number, int chunkIndex, Section &out,
+                          std::string *error = nullptr) const;
     int sectionForHadith(int book, int hadith) const;
     bool loadSearchPackJson(int index, std::string &out,
                             std::string *error = nullptr) const;

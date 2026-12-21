@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
+#include <iterator>
 
 namespace {
 
@@ -174,6 +175,17 @@ bool HadithData::loadMetaFromJson(const std::string &json, std::string *error) {
         if (error) *error = "meta must contain sections";
         return false;
     }
+    int totalChunks = 0;
+    for (SectionInfo &info : m_sections) {
+        int count = info.hadithCount > 0
+            ? (info.hadithCount + IDR_DATA_HADITHS_PER_CHUNK - 1)
+                / IDR_DATA_HADITHS_PER_CHUNK
+            : 1;
+        if (count < 1) count = 1;
+        info.firstChunk = totalChunks;
+        info.chunkCount = count;
+        totalChunks += count;
+    }
     return true;
 }
 
@@ -258,6 +270,57 @@ bool HadithData::parseSectionJson(const std::string &json, Section &out,
     return true;
 }
 
+int HadithData::sectionChunkCount(int book, int number) const {
+    const SectionInfo *info = sectionInfo(book, number);
+    return info ? info->chunkCount : 0;
+}
+
+bool HadithData::loadSectionChunk(int book, int number, int chunkIndex,
+                                  Section &out, std::string *error) const {
+    if (book < 1 || book > bookCount()) {
+        if (error) *error = "book number out of range";
+        return false;
+    }
+    const SectionInfo *info = sectionInfo(book, number);
+    if (!info) {
+        if (error) *error = "section not found";
+        return false;
+    }
+    if (chunkIndex < 0 || chunkIndex >= info->chunkCount) {
+        if (error) *error = "section chunk index out of range";
+        return false;
+    }
+    if (m_filesMode) {
+        Section full;
+        if (!loadSection(book, number, full, error)) return false;
+        const size_t start =
+            static_cast<size_t>(chunkIndex) * IDR_DATA_HADITHS_PER_CHUNK;
+        const size_t end = std::min(
+            full.hadiths.size(),
+            start + static_cast<size_t>(IDR_DATA_HADITHS_PER_CHUNK));
+        Section slice = full;
+        slice.hadiths.clear();
+        if (start < end) {
+            slice.hadiths.reserve(end - start);
+            for (size_t i = start; i < end; ++i) {
+                slice.hadiths.push_back(
+                    std::move(full.hadiths[i]));
+            }
+        }
+        out = std::move(slice);
+        return true;
+    }
+    const int resourceId = IDR_DATA_CHUNK_BASE + info->firstChunk + chunkIndex;
+    std::string json;
+    if (!loadZlibResource(m_module, resourceId, json, error)) return false;
+    if (!parseSectionJson(json, out, error)) return false;
+    if (out.number != number) {
+        if (error) *error = "section number mismatch";
+        return false;
+    }
+    return true;
+}
+
 bool HadithData::loadSection(int book, int number, Section &out,
                              std::string *error) const {
     if (book < 1 || book > bookCount()) {
@@ -280,13 +343,26 @@ bool HadithData::loadSection(int book, int number, Section &out,
         if (error) *error = "section not found";
         return false;
     }
-    const int resourceId = IDR_DATA_SECTION_BASE + book * 1000 + number;
-    std::string json;
-    if (!loadZlibResource(m_module, resourceId, json, error)) return false;
-    if (!parseSectionJson(json, out, error)) return false;
-    if (out.number != number) {
-        if (error) *error = "section number mismatch";
+    const SectionInfo *info = sectionInfo(book, number);
+    if (!info) {
+        if (error) *error = "section not found";
         return false;
+    }
+    out = Section{};
+    out.number = number;
+    for (int chunkIndex = 0; chunkIndex < info->chunkCount; ++chunkIndex) {
+        Section part;
+        if (!loadSectionChunk(book, number, chunkIndex, part, error)) {
+            return false;
+        }
+        if (chunkIndex == 0) {
+            out.title = part.title;
+            out.arabicTitle = part.arabicTitle;
+            out.depth = part.depth;
+        }
+        out.hadiths.insert(out.hadiths.end(),
+                           std::make_move_iterator(part.hadiths.begin()),
+                           std::make_move_iterator(part.hadiths.end()));
     }
     return true;
 }

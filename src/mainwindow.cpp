@@ -22,6 +22,7 @@ namespace {
 
 const wchar_t *const kWindowTitle = L"Иснад";
 const int kMaxDisplayedResults = 1000;
+const UINT kLazyLoadMessage = WM_APP + 41;
 
 const wchar_t *const kSearchHelpText =
     L"Несколько слов через пробел — найдутся все, в любом порядке.\r\n"
@@ -139,6 +140,20 @@ LRESULT CALLBACK enterSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
     }
     if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(hwnd, &enterSubclassProc, idSubClass);
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+// Asks the window to check whether more hadiths should be lazily loaded when
+// the reading control is scrolled or navigated with the keyboard.
+LRESULT CALLBACK readerSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
+                                    LPARAM lParam, UINT_PTR idSubClass,
+                                    DWORD_PTR) {
+    if (message == WM_VSCROLL || message == WM_MOUSEWHEEL
+        || message == WM_KEYDOWN || message == WM_LBUTTONUP) {
+        PostMessageW(GetParent(hwnd), kLazyLoadMessage, 0, 0);
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, &readerSubclassProc, idSubClass);
     }
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
@@ -552,6 +567,7 @@ HWND MainWindow::createReaderWindow(const RECT &rect, bool visible) {
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_READER)), m_instance,
         nullptr);
     if (!reader) return nullptr;
+    SetWindowSubclass(reader, &readerSubclassProc, 2, 0);
     SendMessageW(reader, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     SendMessageW(reader, EM_SETUNDOLIMIT, 0, 0);
     SendMessageW(reader, EM_SETEVENTMASK, 0, ENM_SELCHANGE);
@@ -1327,6 +1343,7 @@ bool MainWindow::ensureBookLoaded(int book) {
     m_hasSection = false;
     m_currentSection = Section{};
     m_currentSectionNumber = 0;
+    m_loadedChunks = 0;
     m_bookSections.clear();
     for (const SectionInfo &info : m_data->sections()) {
         if (info.book == book) m_bookSections.push_back(&info);
@@ -1375,22 +1392,48 @@ void MainWindow::openSection(int sectionNumber, int targetHadith,
     sectionNumber = std::clamp(sectionNumber, 1, totalSections);
     const SectionInfo *sectionInfo = m_bookSections[static_cast<size_t>(sectionNumber - 1)];
     if (!sectionInfo) return;
+    const int totalChunks =
+        m_data->sectionChunkCount(m_currentBookNumber, sectionInfo->number);
+    if (totalChunks <= 0) return;
+    int hadith = 0;
+    int targetChunk = 0;
+    if (sectionInfo->hadithCount > 0 && sectionInfo->firstHadith > 0) {
+        hadith = std::clamp(targetHadith, sectionInfo->firstHadith,
+                            sectionInfo->lastHadith);
+        const int relative = hadith - sectionInfo->firstHadith;
+        targetChunk = relative / IDR_DATA_HADITHS_PER_CHUNK;
+    }
+    targetChunk = std::clamp(targetChunk, 0, totalChunks - 1);
     Section fresh;
-    std::string loadError;
-    if (!m_data->loadSection(m_currentBookNumber, sectionInfo->number, fresh,
-                             &loadError)) {
-        const std::wstring message =
-            L"Не удалось загрузить раздел "
-            + std::to_wstring(sectionInfo->number) + L".\n"
-            + (loadError.empty() ? std::wstring() : wide(loadError));
-        MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
-                    MB_OK | MB_ICONERROR);
-        return;
+    for (int chunkIndex = 0; chunkIndex <= targetChunk; ++chunkIndex) {
+        Section part;
+        std::string loadError;
+        if (!m_data->loadSectionChunk(m_currentBookNumber, sectionInfo->number,
+                                      chunkIndex, part, &loadError)) {
+            const std::wstring message =
+                L"Не удалось загрузить раздел "
+                + std::to_wstring(sectionInfo->number) + L".\n"
+                + (loadError.empty() ? std::wstring() : wide(loadError));
+            MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
+                        MB_OK | MB_ICONERROR);
+            return;
+        }
+        if (chunkIndex == 0) {
+            fresh.number = part.number;
+            fresh.title = part.title;
+            fresh.arabicTitle = part.arabicTitle;
+            fresh.depth = part.depth;
+            fresh.hadiths.reserve(
+                static_cast<size_t>(std::max(0, sectionInfo->hadithCount)));
+        }
+        fresh.hadiths.insert(fresh.hadiths.end(),
+                             std::make_move_iterator(part.hadiths.begin()),
+                             std::make_move_iterator(part.hadiths.end()));
     }
     m_currentSection = std::move(fresh);
+    m_loadedChunks = targetChunk + 1;
     const Section &section = m_currentSection;
 
-    int hadith = 0;
     if (!section.hadiths.empty()) {
         hadith = std::clamp(targetHadith, section.hadiths.front().n,
                             section.hadiths.back().n);
@@ -1402,6 +1445,8 @@ void MainWindow::openSection(int sectionNumber, int targetHadith,
             }
         }
         if (!found) hadith = section.hadiths.front().n;
+    } else {
+        hadith = 0;
     }
 
     m_currentSectionNumber = sectionNumber;
@@ -1454,6 +1499,7 @@ void MainWindow::openSection(int sectionNumber, int targetHadith,
     refreshWindowTitle();
     updateStatusBar();
     saveSettings();
+    PostMessageW(m_hwnd, kLazyLoadMessage, 0, 0);
 }
 
 void MainWindow::openHadith(int book, int hadith,
@@ -1519,6 +1565,55 @@ void MainWindow::rerender(bool preservePosition) {
     updateSectionHeader();
     updateStatusBar();
     saveSettings();
+}
+
+bool MainWindow::appendNextSectionChunk() {
+    if (!m_data || !m_hasSection || !m_reader) return false;
+    const int totalChunks = m_data->sectionChunkCount(
+        m_currentBookNumber, m_currentSectionNumber);
+    if (m_loadedChunks >= totalChunks) return false;
+    const RenderOptions options = renderOptions();
+    if (options.wrapWidth != m_lastWrapWidth) {
+        rerender(true);
+        return false;
+    }
+    Section chunk;
+    std::string error;
+    if (!m_data->loadSectionChunk(m_currentBookNumber, m_currentSectionNumber,
+                                  m_loadedChunks, chunk, &error)) {
+        return false;
+    }
+    const int oldLength = static_cast<int>(m_document.text.size());
+    RenderDocument chunkDocument = buildRenderDocument(chunk, options);
+    appendDocumentToRichEdit(m_reader, chunkDocument, options, oldLength);
+    appendRenderDocument(m_document, chunkDocument);
+    m_currentSection.hadiths.insert(
+        m_currentSection.hadiths.end(),
+        std::make_move_iterator(chunk.hadiths.begin()),
+        std::make_move_iterator(chunk.hadiths.end()));
+    ++m_loadedChunks;
+    return true;
+}
+
+void MainWindow::maybeLoadMoreHadiths() {
+    if (!m_data || !m_hasSection || !m_reader || m_tabIndex != 0) return;
+    const int totalChunks = m_data->sectionChunkCount(
+        m_currentBookNumber, m_currentSectionNumber);
+    if (m_loadedChunks >= totalChunks) return;
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    if (!GetScrollInfo(m_reader, SB_VERT, &info)) return;
+    if (info.nPage == 0 || info.nMax <= static_cast<int>(info.nPage)) {
+        if (appendNextSectionChunk()) {
+            PostMessageW(m_hwnd, kLazyLoadMessage, 0, 0);
+        }
+        return;
+    }
+    if (static_cast<int>(info.nPos) + static_cast<int>(info.nPage) + 3
+        >= info.nMax) {
+        appendNextSectionChunk();
+    }
 }
 
 void MainWindow::showGotoDialog() {
@@ -1906,6 +2001,9 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     }
     case WM_SIZE:
         onSize(LOWORD(lParam), HIWORD(lParam));
+        return 0;
+    case kLazyLoadMessage:
+        maybeLoadMoreHadiths();
         return 0;
     case WM_TIMER:
         if (wParam == 1) {

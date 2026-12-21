@@ -84,6 +84,8 @@ private:
     void navigateSection(int delta);
     int adjacentSection(int delta) const;
     void rerender(bool preservePosition);
+    bool appendNextSectionChunk();
+    void maybeLoadMoreHadiths();
     void showGotoDialog();
     void showSettingsDialog();
     void quickGoto();
@@ -173,6 +175,7 @@ private:
 
     Section m_currentSection;
     std::vector<const SectionInfo *> m_bookSections;
+    int m_loadedChunks = 0;
     RenderDocument m_document;
     bool m_hasBook = false;
     int m_currentBookNumber = 0;

@@ -776,6 +776,118 @@ void applyDocumentToRichEdit(HWND richEdit, const RenderDocument &doc,
     InvalidateRect(richEdit, nullptr, TRUE);
 }
 
+void appendRenderDocument(RenderDocument &doc, const RenderDocument &chunk) {
+    const int offset = static_cast<int>(doc.text.size());
+    doc.text += chunk.text;
+    for (const FormatRun &run : chunk.runs) {
+        if (run.end <= run.start) continue;
+        FormatRun shifted;
+        shifted.start = run.start + offset;
+        shifted.end = run.end + offset;
+        shifted.kind = run.kind;
+        if (!doc.runs.empty() && doc.runs.back().kind == shifted.kind
+            && doc.runs.back().end == shifted.start) {
+            doc.runs.back().end = shifted.end;
+        } else {
+            doc.runs.push_back(shifted);
+        }
+    }
+    for (const ParagraphRange &paragraph : chunk.paragraphs) {
+        ParagraphRange shifted = paragraph;
+        shifted.start += offset;
+        shifted.end += offset;
+        doc.paragraphs.push_back(shifted);
+    }
+    for (const HadithRange &range : chunk.hadiths) {
+        HadithRange shifted = range;
+        shifted.start += offset;
+        shifted.end += offset;
+        doc.hadiths.push_back(shifted);
+    }
+}
+
+void appendDocumentToRichEdit(HWND richEdit, const RenderDocument &doc,
+                              const RenderOptions &options, int offset) {
+    if (!richEdit || doc.text.empty() || offset < 0) return;
+    CHARRANGE savedSelection{0, 0};
+    SendMessageW(richEdit, EM_EXGETSEL, 0,
+                 reinterpret_cast<LPARAM>(&savedSelection));
+    const int savedFirstLine = static_cast<int>(
+        SendMessageW(richEdit, EM_GETFIRSTVISIBLELINE, 0, 0));
+
+    SendMessageW(richEdit, WM_SETREDRAW, FALSE, 0);
+    const LRESULT oldEventMask =
+        SendMessageW(richEdit, EM_SETEVENTMASK, 0, 0);
+    SendMessageW(richEdit, EM_SETREADONLY, FALSE, 0);
+    SendMessageW(richEdit, EM_SETUNDOLIMIT, 0, 0);
+
+    selectRange(richEdit, offset, offset);
+    SendMessageW(richEdit, EM_REPLACESEL, FALSE,
+                 reinterpret_cast<LPARAM>(doc.text.c_str()));
+    const int insertedEnd = offset + static_cast<int>(doc.text.size());
+
+    const CHARFORMAT2W base = makeCharFormat(options, RunKind::Translation);
+    selectRange(richEdit, offset, insertedEnd);
+    SendMessageW(richEdit, EM_SETCHARFORMAT, SCF_SELECTION,
+                 reinterpret_cast<LPARAM>(&base));
+    for (const FormatRun &run : doc.runs) {
+        if (run.end <= run.start || runMatchesBase(run.kind)) continue;
+        CHARFORMAT2W cf = makeCharFormat(options, run.kind);
+        selectRange(richEdit, offset + run.start, offset + run.end);
+        SendMessageW(richEdit, EM_SETCHARFORMAT, SCF_SELECTION,
+                     reinterpret_cast<LPARAM>(&cf));
+    }
+
+    const PARAFORMAT2 baseParagraph = makeParagraphFormat(
+        ParagraphKind::Translation, false, options.arabicSize);
+    selectRange(richEdit, offset, insertedEnd);
+    SendMessageW(richEdit, EM_SETPARAFORMAT, 0,
+                 reinterpret_cast<LPARAM>(&baseParagraph));
+    size_t index = 0;
+    while (index < doc.paragraphs.size()) {
+        const ParagraphRange &first = doc.paragraphs[index];
+        if (first.end <= first.start) {
+            ++index;
+            continue;
+        }
+        PARAFORMAT2 pf = makeParagraphFormat(first.kind, first.lastInHadith,
+                                              options.arabicSize);
+        if (sameParagraphFormat(pf, baseParagraph)) {
+            ++index;
+            continue;
+        }
+        size_t last = index;
+        int groupEnd = first.end;
+        while (last + 1 < doc.paragraphs.size()) {
+            const ParagraphRange &next = doc.paragraphs[last + 1];
+            if (next.end <= next.start) break;
+            const PARAFORMAT2 nextPf = makeParagraphFormat(
+                next.kind, next.lastInHadith, options.arabicSize);
+            if (!sameParagraphFormat(nextPf, pf)) break;
+            ++last;
+            groupEnd = next.end;
+        }
+        selectRange(richEdit, offset + first.start, offset + groupEnd);
+        SendMessageW(richEdit, EM_SETPARAFORMAT, 0,
+                     reinterpret_cast<LPARAM>(&pf));
+        index = last + 1;
+    }
+
+    SendMessageW(richEdit, EM_SETREADONLY, TRUE, 0);
+    SendMessageW(richEdit, EM_EMPTYUNDOBUFFER, 0, 0);
+    SendMessageW(richEdit, EM_SETMODIFY, FALSE, 0);
+    selectRange(richEdit, savedSelection.cpMin, savedSelection.cpMax);
+    const int currentFirstLine = static_cast<int>(
+        SendMessageW(richEdit, EM_GETFIRSTVISIBLELINE, 0, 0));
+    if (currentFirstLine != savedFirstLine) {
+        SendMessageW(richEdit, EM_LINESCROLL, 0,
+                     savedFirstLine - currentFirstLine);
+    }
+    SendMessageW(richEdit, EM_SETEVENTMASK, 0, oldEventMask);
+    SendMessageW(richEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(richEdit, nullptr, TRUE);
+}
+
 void scrollToHadith(HWND richEdit, const RenderDocument &doc, int hadith) {
     if (!richEdit) return;
     const HadithRange *range = doc.rangeForHadith(hadith);
