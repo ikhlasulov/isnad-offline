@@ -284,16 +284,40 @@ void testData(const HadithData &data) {
     std::printf("Data: %d books, %d sections, %d hadiths, problems=%d\n",
                 HadithData::bookCount(), totalSections, totalHadiths, problems);
 
-    Book first;
-    CHECK(data.loadBook(1, first));
-    CHECK(first.sections.size() == 1);
-    if (!first.sections.empty()) {
-        CHECK(first.sections[0].hadiths.size() == 42);
-        if (!first.sections[0].hadiths.empty()) {
-            const Hadith &h = first.sections[0].hadiths[0];
-            CHECK(h.n == 1);
+    const BookInfo *firstInfo = data.bookInfo(1);
+    const BookInfo *secondInfo = data.bookInfo(2);
+    CHECK(firstInfo && firstInfo->title.find("Бухари") != std::string::npos);
+    CHECK(secondInfo && secondInfo->title.find("Муслим") != std::string::npos);
+
+    Book bukhari;
+    CHECK(data.loadBook(1, bukhari));
+    CHECK(bukhari.sections.size() == 211);
+    bool sawFirst = false;
+    for (const Section &section : bukhari.sections) {
+        if (section.hadiths.empty()) continue;
+        const Hadith &h = section.hadiths.front();
+        if (h.n == 1) {
+            sawFirst = true;
             CHECK(!h.russian.empty());
+            CHECK(!h.arabic.empty());
         }
+    }
+    CHECK(sawFirst);
+
+    int arbaunNumber = 0;
+    for (int number = 1; number <= HadithData::bookCount(); ++number) {
+        const BookInfo *info = data.bookInfo(number);
+        if (info && info->title.find("Арба") != std::string::npos) {
+            arbaunNumber = number;
+            break;
+        }
+    }
+    CHECK(arbaunNumber > 0);
+    Book arbaun;
+    CHECK(data.loadBook(arbaunNumber, arbaun));
+    CHECK(arbaun.sections.size() == 1);
+    if (!arbaun.sections.empty()) {
+        CHECK(arbaun.sections[0].hadiths.size() == 42);
     }
 
     Book bad;

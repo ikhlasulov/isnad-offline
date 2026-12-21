@@ -39,7 +39,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     L"(Msftedit.dll / Riched20.dll).\n\n"
                     L"Установите обновление Windows или переустановите "
                     L"программу.",
-                    L"Иснад — Хадисы", MB_OK | MB_ICONERROR);
+                    L"Иснад", MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }
@@ -57,7 +57,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     L"Не удалось загрузить встроенные данные сборников "
                     L"хадисов.\n\n"
                     L"Файл программы повреждён — скачайте его заново.",
-                    L"Иснад — Хадисы", MB_OK | MB_ICONERROR);
+                    L"Иснад", MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }
@@ -65,7 +65,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     MainWindow window(instance, &settings, &data, settingsPath);
     if (!window.create(showCommand)) {
         MessageBoxW(nullptr, L"Не удалось создать главное окно программы.",
-                    L"Иснад — Хадисы", MB_OK | MB_ICONERROR);
+                    L"Иснад", MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }

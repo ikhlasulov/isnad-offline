@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="README/logo.png" alt="Иснад — Хадисы" width="160"/>
+  <img src="README/logo.png" alt="Иснад" width="160"/>
 </p>
 
-<h1 align="center">Иснад — Хадисы</h1>
+<h1 align="center">Иснад</h1>
 
 <p align="center">
   Offline reader of hadith collections for Windows XP SP3 and later.<br>
@@ -23,7 +23,7 @@
 
 ## Overview
 
-**Иснад — Хадисы** is a free, native Windows application for reading hadith
+**Иснад** is a free, native Windows application for reading hadith
 collections offline. Nine collections — 15,753 hadiths in 864 sections — are
 embedded in the executable in Arabic and Russian: Аль-Арба‘уна ан-Нававиййа,
 Рийад ас-салихин, Сахих аль-Бухари, Сахих Муслим, Сунан Аби Дауд, Сунан
@@ -36,7 +36,7 @@ system `Tahoma` font; no custom or embedded fonts are used. The application
 works without a network connection and does not collect any data.
 
 <p align="center">
-  <img src="README/main.png" alt="Иснад — Хадисы — reading view" width="900"/>
+  <img src="README/main.png" alt="Иснад — reading view" width="900"/>
 </p>
 
 ## Features
@@ -85,7 +85,7 @@ works without a network connection and does not collect any data.
 
 ### Installer
 
-Download `Isnad-1.0.0-setup.exe` from
+Download `Isnad-1.0.1-setup.exe` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) and run it.
 The standard wizard installs the application for all users:
 
@@ -99,12 +99,12 @@ installation folder contains `Isnad.exe` and the standard uninstaller
 
 ### Portable archive
 
-Download `Isnad-1.0.0-win32.zip` from
+Download `Isnad-1.0.1-win32.zip` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), extract it to
 any folder and run `Isnad.exe`:
 
 ```text
-Isnad-1.0.0-win32\
+Isnad-1.0.1-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -160,7 +160,7 @@ from `installer/Isnad.iss`:
 ISCC.exe installer\Isnad.iss
 ```
 
-It produces `dist/Isnad-1.0.0-setup.exe`.
+It produces `dist/Isnad-1.0.1-setup.exe`.
 
 ## Testing
 
@@ -224,7 +224,7 @@ See [THIRD_PARTY.md](THIRD_PARTY.md) for details.
 
 Copyright (C) 2026 Ikhlasulov.
 
-Иснад — Хадисы is free software: you can redistribute it and/or modify it
+Иснад is free software: you can redistribute it and/or modify it
 under the terms of the **GNU General Public License, version 3 or later**.
 See [LICENSE](LICENSE) for the full text. Third-party components are described
 in [THIRD_PARTY.md](THIRD_PARTY.md).

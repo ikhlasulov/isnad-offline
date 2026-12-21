@@ -104,7 +104,7 @@ CAPTION "О программе"
 FONT 9, "Segoe UI"
 BEGIN
     CONTROL "", IDC_ABOUT_ICON, "Static", SS_ICON, 14, 12, 24, 24
-    LTEXT "Иснад — Хадисы", IDC_ABOUT_TITLE, 44, 14, 282, 12
+    LTEXT "Иснад", IDC_ABOUT_TITLE, 44, 14, 282, 12
     LTEXT "", IDC_ABOUT_TEXT, 14, 44, 312, 176, SS_LEFT
     DEFPUSHBUTTON "ОК", IDOK, 274, 224, 52, 14
 END

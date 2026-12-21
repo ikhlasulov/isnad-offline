@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="README/logo.png" alt="Иснад — Хадисы" width="160"/>
+  <img src="README/logo.png" alt="Иснад" width="160"/>
 </p>
 
-<h1 align="center">Иснад — Хадисы</h1>
+<h1 align="center">Иснад</h1>
 
 <p align="center">
   Офлайн-читалка сборников хадисов для Windows XP SP3 и новее.<br>
@@ -23,7 +23,7 @@
 
 ## Обзор
 
-**Иснад — Хадисы** — бесплатное нативное приложение для Windows для чтения
+**Иснад** — бесплатное нативное приложение для Windows для чтения
 сборников хадисов без подключения к сети. Девять сборников — 15 753 хадиса в
 864 разделах — вшиты в исполняемый файл на арабском и русском языках:
 Аль-Арба‘уна ан-Нававиййа, Рийад ас-салихин, Сахих аль-Бухари, Сахих Муслим,
@@ -36,7 +36,7 @@ Windows XP–11, следует системной теме, цветам и ш�
 используются. Приложение работает без интернета и не собирает данные.
 
 <p align="center">
-  <img src="README/main.png" alt="Иснад — Хадисы — чтение" width="900"/>
+  <img src="README/main.png" alt="Иснад — чтение" width="900"/>
 </p>
 
 ## Возможности
@@ -85,7 +85,7 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Установщик
 
-Скачайте `Isnad-1.0.0-setup.exe` со страницы
+Скачайте `Isnad-1.0.1-setup.exe` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) и запустите.
 Стандартный мастер установит приложение для всех пользователей:
 
@@ -99,12 +99,12 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Portable-архив
 
-Скачайте `Isnad-1.0.0-win32.zip` со страницы
+Скачайте `Isnad-1.0.1-win32.zip` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), распакуйте в
 любую папку и запустите `Isnad.exe`:
 
 ```text
-Isnad-1.0.0-win32\
+Isnad-1.0.1-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -159,7 +159,7 @@ build/test_isnad.exe    — консольный тест ядра
 ISCC.exe installer\Isnad.iss
 ```
 
-Он создаёт `dist/Isnad-1.0.0-setup.exe`.
+Он создаёт `dist/Isnad-1.0.1-setup.exe`.
 
 ## Тесты
 
@@ -223,7 +223,7 @@ tools/               загрузчик, сборщик данных, упако
 
 Copyright (C) 2026 Ikhlasulov.
 
-Иснад — Хадисы — свободное ПО: распространяется на условиях **GNU General
+Иснад — свободное ПО: распространяется на условиях **GNU General
 Public License, версия 3 или более поздняя**. Полный текст — в
 [LICENSE](LICENSE). Третьи компоненты описаны в [THIRD_PARTY.md](THIRD_PARTY.md).
 

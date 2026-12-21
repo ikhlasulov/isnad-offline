@@ -20,7 +20,7 @@
 
 namespace {
 
-const wchar_t *const kWindowTitle = L"Иснад — Хадисы";
+const wchar_t *const kWindowTitle = L"Иснад";
 const int kMaxDisplayedResults = 1000;
 
 const wchar_t *const kSearchHelpText =

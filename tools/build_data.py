@@ -179,8 +179,29 @@ def main() -> int:
         print("raw/library.json not found; run tools/fetch_data.py first", file=sys.stderr)
         return 1
     library = json.loads(library_path.read_text(encoding="utf-8"))
-    books_catalog = sorted(library.get("books", []),
-                           key=lambda b: (int(b.get("o", 0)), str(b.get("t", ""))))
+    # Display order: the most widely read collections first (Kutub as-Sitta
+    # in their traditional order, then Riyad as-Salihin, Arba'un an-Nawawi
+    # and Silsila as-Sahiha).
+    preferred_order = [
+        "sahih-al-buhari.json",
+        "sahih-muslim.json",
+        "sunan-abi-daud.json",
+        "sunan-at-tirmizi.json",
+        "sunan-an-nasai.json",
+        "sunan-ibn-madzhah.json",
+        "rijad-as-salihin.json",
+        "al-arba-una-an-navavijja.json",
+        "silsilya-al-ahadis-as-sahiha.json",
+    ]
+    order_index = {name: i for i, name in enumerate(preferred_order)}
+    books_catalog = sorted(
+        library.get("books", []),
+        key=lambda b: (
+            order_index.get(str(b.get("file", "")), len(preferred_order)),
+            int(b.get("o", 0)),
+            str(b.get("t", "")),
+        ),
+    )
 
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "books").mkdir(parents=True, exist_ok=True)
