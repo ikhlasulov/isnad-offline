@@ -1,5 +1,5 @@
 #include "../src/hadith.h"
-#include "../src/json.h"
+#include "json.h"
 #include "../src/render.h"
 #include "../src/search.h"
 #include "../src/settings.h"
@@ -238,6 +238,9 @@ void testSearchNormalization() {
         queryWordsUtf8("  Привет   МИР привет ");
     CHECK(words.size() == 2);
     CHECK(words[0] == "привет" && words[1] == "мир");
+    const std::vector<std::string> punct = queryWordsUtf8("Аллах, милость!");
+    CHECK(punct.size() == 2);
+    CHECK(punct[0] == "аллах" && punct[1] == "милость");
     const std::vector<std::wstring> wwords =
         queryWordsWide(L"  Аллах\tМилостивый аллах ");
     CHECK(wwords.size() == 2);
@@ -601,6 +604,7 @@ void testSearch(const HadithData &data) {
         }
     }
     CHECK(sawSnippet);
+    CHECK(russian.size() > 1000);
 
     std::vector<SearchResult> lower;
     CHECK(engine.search("аллах", 0, lower, &error));
@@ -651,6 +655,12 @@ void testSearch(const HadithData &data) {
         }
     }
     CHECK(seenPack[0] || seenPack[1]);
+    // Both search packs must fit the memory budget after the sparse
+    // checkpoint optimization (~150 MiB max on x86).
+    CHECK(engine.cacheMemoryBytes() < 150u * 1024u * 1024u);
+    if (engine.cacheMemoryBytes() >= 150u * 1024u * 1024u) {
+        std::printf("cache memory bytes: %zu\n", engine.cacheMemoryBytes());
+    }
 
     bool ordered = true;
     for (size_t i = 1; i < both.size(); ++i) {
@@ -674,7 +684,32 @@ void testSearch(const HadithData &data) {
 
 }  // namespace
 
+void testStrictJson() {
+    std::string error;
+    CHECK(Json::parse("01", &error).isNull());
+    CHECK(Json::parse("1.", &error).isNull());
+    CHECK(Json::parse("0x10", &error).isNull());
+    CHECK(Json::parse("1e999", &error).isNull());
+    CHECK(Json::parse("\"\\uD800\"", &error).isNull());
+    CHECK(Json::parse("\"\\uDC00\"", &error).isNull());
+    Json big = Json::parse("1e20", &error);
+    CHECK(big.asInt(7) == 7);
+    CHECK(big.asInt64(9) == 9);
+    const std::wstring path = [] {
+        wchar_t dir[MAX_PATH];
+        DWORD n = GetTempPathW(MAX_PATH, dir);
+        return std::wstring(dir, n) + L"isnad-strict.tmp";
+    }();
+    std::wstring writeError;
+    CHECK(writeFileAtomicUtf8(path, "data", &writeError));
+    std::string round;
+    CHECK(readFileUtf8(path, round));
+    CHECK(round == "data");
+    DeleteFileW(path.c_str());
+}
+
 int main() {
+    testStrictJson();
     testUtilAndJson();
     testSettings();
     testSanitizers();

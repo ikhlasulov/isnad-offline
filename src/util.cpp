@@ -8,30 +8,6 @@
 #include <cwchar>
 #include <iterator>
 
-std::string utf8(const std::wstring &text) {
-    if (text.empty()) return {};
-    int size = WideCharToMultiByte(CP_UTF8, 0, text.data(),
-                                   static_cast<int>(text.size()), nullptr, 0,
-                                   nullptr, nullptr);
-    if (size <= 0) return {};
-    std::string out(static_cast<size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(),
-                        static_cast<int>(text.size()), out.data(), size,
-                        nullptr, nullptr);
-    return out;
-}
-
-std::wstring wide(const std::string &text) {
-    if (text.empty()) return {};
-    int size = MultiByteToWideChar(CP_UTF8, 0, text.data(),
-                                    static_cast<int>(text.size()), nullptr, 0);
-    if (size <= 0) return {};
-    std::wstring out(static_cast<size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(),
-                        static_cast<int>(text.size()), out.data(), size);
-    return out;
-}
-
 std::wstring utf8ToWide(const std::string &text) {
     return wide(text);
 }
@@ -90,30 +66,6 @@ std::wstring getEnvW(const wchar_t *name) {
     return out;
 }
 
-bool ensureDirectory(const std::wstring &path) {
-    if (path.empty()) return false;
-    DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes != INVALID_FILE_ATTRIBUTES
-        && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        return true;
-    }
-    for (size_t pos = 0; pos <= path.size();) {
-        size_t next = path.find_first_of(L"\\/", pos);
-        std::wstring prefix = next == std::wstring::npos
-            ? path : path.substr(0, next);
-        if (prefix.size() == 2 && prefix[1] == L':') {
-            // Drive root ("C:") cannot be created.
-        } else if (!prefix.empty()) {
-            CreateDirectoryW(prefix.c_str(), nullptr);
-        }
-        if (next == std::wstring::npos) break;
-        pos = next + 1;
-    }
-    attributes = GetFileAttributesW(path.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES
-        && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-}
-
 std::wstring dataDirectory() {
     std::wstring overridePath = getEnvW(L"ISNAD_OFFLINE_DATA_DIR");
     if (!overridePath.empty()) {
@@ -141,66 +93,6 @@ std::wstring dataDirectory() {
     std::wstring path = appData + L"\\Isnad";
     ensureDirectory(path);
     return path;
-}
-
-bool readFileUtf8(const std::wstring &path, std::string &out) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0
-        || size.QuadPart > 64 * 1024 * 1024) {
-        CloseHandle(file);
-        return false;
-    }
-    out.resize(static_cast<size_t>(size.QuadPart));
-    DWORD read = 0;
-    bool ok = true;
-    if (!out.empty()) {
-        ok = ReadFile(file, out.data(), static_cast<DWORD>(out.size()), &read,
-                      nullptr) != 0 && read == out.size();
-    }
-    CloseHandle(file);
-    if (!ok) out.clear();
-    return ok;
-}
-
-bool writeFileAtomicUtf8(const std::wstring &path, const std::string &data) {
-    size_t slash = path.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) {
-        ensureDirectory(path.substr(0, slash));
-    }
-    std::wstring temp = path + L".tmp";
-    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr,
-                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    bool ok = true;
-    if (!data.empty()) {
-        ok = WriteFile(file, data.data(), static_cast<DWORD>(data.size()),
-                       &written, nullptr) != 0
-            && written == data.size();
-    }
-    if (ok) ok = FlushFileBuffers(file) != 0;
-    CloseHandle(file);
-    if (!ok) {
-        DeleteFileW(temp.c_str());
-        return false;
-    }
-    if (!MoveFileExW(temp.c_str(), path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temp.c_str());
-        return false;
-    }
-    return true;
-}
-
-std::string trim(const std::string &value) {
-    size_t begin = value.find_first_not_of(" \t\r\n");
-    if (begin == std::string::npos) return {};
-    size_t end = value.find_last_not_of(" \t\r\n");
-    return value.substr(begin, end - begin + 1);
 }
 
 std::string normalizeSpaces(const std::string &value) {

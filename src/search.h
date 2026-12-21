@@ -1,7 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hadith.h"
@@ -29,13 +32,17 @@ public:
     void setData(const HadithData *data);
     void clearCache();
     bool isLoaded(int index) const;
-    bool loadPack(int index, std::string *error = nullptr);
+    bool loadPack(int index, std::string *error = nullptr,
+                  const std::atomic<bool> *cancel = nullptr);
 
     // languageIndex: 0 = Russian, 1 = Arabic, -1 = both.
     bool search(const std::string &query, int languageIndex,
-                std::vector<SearchResult> &out, std::string *error = nullptr);
+                std::vector<SearchResult> &out, std::string *error = nullptr,
+                const std::atomic<bool> *cancel = nullptr,
+                const std::function<void(int, int)> &progress = {});
 
     const std::string &packText(int index) const;
+    size_t cacheMemoryBytes() const;
 
 private:
     struct Record {
@@ -61,7 +68,8 @@ private:
         std::string key;
         std::string text;
         std::string normalized;
-        std::vector<size_t> boundaries;
+        // Sparse norm-byte -> source-byte checkpoints (one per ~64 bytes).
+        std::vector<std::pair<uint32_t, uint32_t>> checkpoints;
         std::vector<Record> records;
         std::vector<Group> groups;
     };

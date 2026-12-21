@@ -175,7 +175,7 @@ make test
 ./test-wine.sh
 ```
 
-Expected result: `47940 passed, 0 failed`. `./test-wine.sh` also launches the
+Expected result: `47955 passed, 0 failed`. `./test-wine.sh` also launches the
 application in Wine/Xvfb and writes `tests/out/app.png` and
 `tests/out/search.png`.
 

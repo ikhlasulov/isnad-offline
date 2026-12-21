@@ -1,6 +1,7 @@
 #include "search.h"
 
 #include "json.h"
+#include "search_text.h"
 #include "render.h"
 
 #include <algorithm>
@@ -131,19 +132,43 @@ bool normalizeCodepoint(uint32_t cp, uint32_t &mapped) {
     return true;
 }
 
+constexpr size_t kCheckpointStride = 64;
+
 struct NormalizedUtf8 {
     std::string text;
-    // For each byte boundary of text (size text.size()+1): offset in source.
-    std::vector<size_t> boundaries;
+    // (normalized byte offset, source byte offset) every ~64 normalized bytes.
+    std::vector<std::pair<uint32_t, uint32_t>> checkpoints;
 };
+
+size_t utf8EncodedLength(uint32_t cp) {
+    if (cp <= 0x7F) return 1;
+    if (cp <= 0x7FF) return 2;
+    if (cp <= 0xFFFF) return 3;
+    return 4;
+}
+
+size_t normalizedOutputLength(uint32_t cp, uint32_t mapped, bool valid,
+                              size_t sourceLen) {
+    if (valid && mapped == cp) return sourceLen;
+    if (mapped == cp) return 1;
+    return utf8EncodedLength(mapped);
+}
 
 NormalizedUtf8 normalizeSearchUtf8Mapped(const std::string &text) {
     NormalizedUtf8 result;
     result.text.reserve(text.size());
-    result.boundaries.reserve(text.size() + 1);
+    result.checkpoints.emplace_back(0u, 0u);
+    size_t nextCheckpoint = kCheckpointStride;
     size_t i = 0;
     while (i < text.size()) {
         const size_t start = i;
+        if (result.text.size() >= nextCheckpoint) {
+            result.checkpoints.emplace_back(
+                static_cast<uint32_t>(result.text.size()),
+                static_cast<uint32_t>(start));
+            nextCheckpoint = (result.text.size() / kCheckpointStride + 1)
+                * kCheckpointStride;
+        }
         uint32_t cp = 0;
         size_t len = 0;
         const bool valid = decodeUtf8(text, i, cp, len);
@@ -154,7 +179,6 @@ NormalizedUtf8 normalizeSearchUtf8Mapped(const std::string &text) {
         }
         uint32_t mapped = cp;
         if (!normalizeCodepoint(cp, mapped)) continue;
-        const size_t outStart = result.text.size();
         if (valid && mapped == cp) {
             result.text.append(text, start, len);
         } else if (mapped == cp) {
@@ -162,11 +186,71 @@ NormalizedUtf8 normalizeSearchUtf8Mapped(const std::string &text) {
         } else {
             appendUtf8(result.text, mapped);
         }
-        result.boundaries.resize(result.text.size(), start);
-        (void)outStart;
     }
-    result.boundaries.push_back(text.size());
     return result;
+}
+
+size_t normOffsetForSource(
+    const std::vector<std::pair<uint32_t, uint32_t>> &checkpoints,
+    const std::string &source, size_t sourceOffset) {
+    if (checkpoints.empty()) return 0;
+    if (sourceOffset > source.size()) sourceOffset = source.size();
+    auto it = std::upper_bound(
+        checkpoints.begin(), checkpoints.end(),
+        std::make_pair(UINT32_MAX, static_cast<uint32_t>(sourceOffset)),
+        [](const std::pair<uint32_t, uint32_t> &value,
+           const std::pair<uint32_t, uint32_t> &entry) {
+            return value.second < entry.second;
+        });
+    if (it != checkpoints.begin()) --it;
+    size_t src = it->second;
+    size_t norm = it->first;
+    if (src > sourceOffset) {
+        src = 0;
+        norm = 0;
+    }
+    while (src < sourceOffset && src < source.size()) {
+        const size_t start = src;
+        uint32_t cp = 0;
+        size_t len = 0;
+        const bool valid = decodeUtf8(source, src, cp, len);
+        if (!valid) ++src;
+        else src += len;
+        uint32_t mapped = cp;
+        if (!normalizeCodepoint(cp, mapped)) continue;
+        norm += normalizedOutputLength(cp, mapped, valid, src - start);
+    }
+    return norm;
+}
+
+size_t sourceOffsetForNorm(
+    const std::vector<std::pair<uint32_t, uint32_t>> &checkpoints,
+    const std::string &source, size_t normPos) {
+    if (checkpoints.empty()) return 0;
+    auto it = std::upper_bound(
+        checkpoints.begin(), checkpoints.end(),
+        static_cast<uint32_t>(std::min<size_t>(normPos, UINT32_MAX)),
+        [](uint32_t value, const std::pair<uint32_t, uint32_t> &entry) {
+            return value < entry.first;
+        });
+    if (it != checkpoints.begin()) --it;
+    size_t src = it->second;
+    size_t norm = it->first;
+    while (norm < normPos && src < source.size()) {
+        const size_t start = src;
+        uint32_t cp = 0;
+        size_t len = 0;
+        const bool valid = decodeUtf8(source, src, cp, len);
+        if (!valid) ++src;
+        else src += len;
+        uint32_t mapped = cp;
+        if (!normalizeCodepoint(cp, mapped)) continue;
+        const size_t outLen =
+            normalizedOutputLength(cp, mapped, valid, src - start);
+        if (norm + outLen > normPos) break;
+        norm += outLen;
+    }
+    return src;
 }
 
 bool normalizeWideChar(wchar_t ch, wchar_t &mapped) {
@@ -175,114 +259,6 @@ bool normalizeWideChar(wchar_t ch, wchar_t &mapped) {
     if (!normalizeCodepoint(cp, out)) return false;
     mapped = static_cast<wchar_t>(out);
     return true;
-}
-
-std::string buildSnippet(std::string_view segment, size_t matchStart,
-                         size_t matchEnd) {
-    if (matchStart > matchEnd) std::swap(matchStart, matchEnd);
-    if (matchEnd > segment.size()) matchEnd = segment.size();
-
-    // Walk back at most 40 characters (UTF-8 code points), landing on a
-    // character boundary.
-    size_t prefixStart = matchStart;
-    int backChars = 0;
-    while (prefixStart > 0 && backChars < 40) {
-        size_t prev = prefixStart - 1;
-        while (prev > 0
-               && (static_cast<unsigned char>(segment[prev]) & 0xC0) == 0x80) {
-            --prev;
-        }
-        prefixStart = prev;
-        ++backChars;
-    }
-    size_t suffixEnd = matchEnd;
-    int forwardChars = 0;
-    while (suffixEnd < segment.size() && forwardChars < 40) {
-        size_t next = suffixEnd + 1;
-        while (next < segment.size()
-               && (static_cast<unsigned char>(segment[next]) & 0xC0) == 0x80) {
-            ++next;
-        }
-        suffixEnd = next;
-        ++forwardChars;
-    }
-
-    auto collapse = [](std::string_view part) {
-        std::string out;
-        out.reserve(part.size());
-        bool pendingSpace = false;
-        for (size_t i = 0; i < part.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(part[i]);
-            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-                if (!out.empty()) pendingSpace = true;
-                continue;
-            }
-            if (c == 0xC2 && i + 1 < part.size()
-                && static_cast<unsigned char>(part[i + 1]) == 0xA0) {
-                if (!out.empty()) pendingSpace = true;
-                ++i;
-                continue;
-            }
-            if (pendingSpace) {
-                out.push_back(' ');
-                pendingSpace = false;
-            }
-            out.push_back(static_cast<char>(c));
-        }
-        return out;
-    };
-
-    std::string prefix = collapse(segment.substr(prefixStart,
-                                                 matchStart - prefixStart));
-    std::string match = collapse(segment.substr(matchStart,
-                                                matchEnd - matchStart));
-    std::string suffix = collapse(segment.substr(matchEnd,
-                                                 suffixEnd - matchEnd));
-
-    // Trim a single leading space left by collapse() at fragment boundaries.
-    auto trimLeft = [](std::string &s) {
-        size_t pos = s.find_first_not_of(' ');
-        if (pos == std::string::npos) s.clear();
-        else if (pos > 0) s.erase(0, pos);
-    };
-    auto trimRight = [](std::string &s) {
-        size_t pos = s.find_last_not_of(' ');
-        if (pos == std::string::npos) s.clear();
-        else s.erase(pos + 1);
-    };
-    trimRight(prefix);
-    trimLeft(suffix);
-
-    auto isSpaceAt = [&segment](size_t pos) -> bool {
-        if (pos >= segment.size()) return false;
-        const unsigned char c = static_cast<unsigned char>(segment[pos]);
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') return true;
-        return c == 0xC2 && pos + 1 < segment.size()
-            && static_cast<unsigned char>(segment[pos + 1]) == 0xA0;
-    };
-    bool spaceBefore = false;
-    if (matchStart >= 2
-        && static_cast<unsigned char>(segment[matchStart - 2]) == 0xC2
-        && static_cast<unsigned char>(segment[matchStart - 1]) == 0xA0) {
-        spaceBefore = true;
-    } else if (matchStart > 0) {
-        spaceBefore = isSpaceAt(matchStart - 1);
-    }
-    const bool spaceAfter = isSpaceAt(matchEnd);
-
-    std::string out;
-    if (prefixStart > 0) out += "\xE2\x80\xA6";  // …
-    out += prefix;
-    if (!prefix.empty() && spaceBefore) out.push_back(' ');
-    out += "\xC2\xAB";  // «
-    out += match;
-    out += "\xC2\xBB";  // »
-    if (!suffix.empty()) {
-        if (spaceAfter) out.push_back(' ');
-        out += suffix;
-    }
-    if (suffixEnd < segment.size()) out += "\xE2\x80\xA6";
-    return out;
 }
 
 }  // namespace
@@ -302,6 +278,18 @@ std::wstring normalizeSearchWide(const std::wstring &text) {
     return out;
 }
 
+bool isQueryPunctuation(unsigned char c) {
+    switch (c) {
+    case ',': case '.': case '!': case '?': case ';': case ':':
+    case '"': case '\'': case '(': case ')': case '[': case ']':
+    case '{': case '}': case '<': case '>': case '-': case '_':
+    case '/': case '\\': case '|': case '*': case '+': case '=':
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::vector<std::string> queryWordsUtf8(const std::string &query) {
     std::vector<std::string> words;
     std::string current;
@@ -317,7 +305,7 @@ std::vector<std::string> queryWordsUtf8(const std::string &query) {
     size_t i = 0;
     while (i < query.size()) {
         unsigned char c = static_cast<unsigned char>(query[i]);
-        if (c <= ' ') {
+        if (c <= ' ' || isQueryPunctuation(c)) {
             flush();
             ++i;
             continue;
@@ -348,7 +336,9 @@ std::vector<std::wstring> queryWordsWide(const std::wstring &query) {
         current.clear();
     };
     for (wchar_t ch : query) {
-        if (ch <= L' ' || ch == 0x00A0) {
+        if (ch <= L' ' || ch == 0x00A0
+            || (ch < 128 && isQueryPunctuation(
+                static_cast<unsigned char>(ch)))) {
             flush();
         } else {
             current.push_back(ch);
@@ -434,7 +424,27 @@ const std::string &SearchEngine::packText(int index) const {
     return m_packs[index].text;
 }
 
-bool SearchEngine::loadPack(int index, std::string *error) {
+size_t SearchEngine::cacheMemoryBytes() const {
+    size_t total = 0;
+    for (const Pack &pack : m_packs) {
+        if (!pack.loaded) continue;
+        total += pack.key.capacity();
+        total += pack.text.capacity();
+        total += pack.normalized.capacity();
+        total += pack.checkpoints.capacity()
+            * sizeof(std::pair<uint32_t, uint32_t>);
+        total += pack.records.capacity() * sizeof(Record);
+        total += pack.groups.capacity() * sizeof(Group);
+    }
+    return total;
+}
+
+bool SearchEngine::loadPack(int index, std::string *error,
+                            const std::atomic<bool> *cancel) {
+    if (cancel && cancel->load()) {
+        if (error) *error = "cancelled";
+        return false;
+    }
     if (index < 0 || index >= 2) {
         if (error) *error = "search pack index out of range";
         return false;
@@ -447,6 +457,10 @@ bool SearchEngine::loadPack(int index, std::string *error) {
     }
     std::string json;
     if (!m_data->loadSearchPackJson(index, json, error)) return false;
+    if (cancel && cancel->load()) {
+        if (error) *error = "cancelled";
+        return false;
+    }
     std::string parseError;
     Json root = Json::parse(json, &parseError);
     if (!root.isObject()) {
@@ -481,9 +495,19 @@ bool SearchEngine::loadPack(int index, std::string *error) {
         }
         fresh.records.push_back(rec);
     }
+    // Release the parsed JSON tree before allocating the normalized text so
+    // the peak memory during pack loading stays lower.
+    root = Json();
+    std::string().swap(json);
+    if (cancel && cancel->load()) {
+        if (error) *error = "cancelled";
+        return false;
+    }
     NormalizedUtf8 normalized = normalizeSearchUtf8Mapped(fresh.text);
     fresh.normalized = std::move(normalized.text);
-    fresh.boundaries = std::move(normalized.boundaries);
+    fresh.normalized.shrink_to_fit();
+    fresh.checkpoints = std::move(normalized.checkpoints);
+    fresh.checkpoints.shrink_to_fit();
 
     for (size_t i = 0; i < fresh.records.size();) {
         const Record &first = fresh.records[i];
@@ -506,14 +530,10 @@ bool SearchEngine::loadPack(int index, std::string *error) {
         group.firstRecord = i;
         group.recordCount = j - i;
         const size_t groupEnd = group.offset + group.length;
-        group.normOffset = static_cast<size_t>(
-            std::lower_bound(fresh.boundaries.begin(),
-                             fresh.boundaries.end(), group.offset)
-            - fresh.boundaries.begin());
-        group.normEnd = static_cast<size_t>(
-            std::lower_bound(fresh.boundaries.begin(),
-                             fresh.boundaries.end(), groupEnd)
-            - fresh.boundaries.begin());
+        group.normOffset = normOffsetForSource(
+            fresh.checkpoints, fresh.text, group.offset);
+        group.normEnd = normOffsetForSource(
+            fresh.checkpoints, fresh.text, groupEnd);
         if (group.normEnd > fresh.normalized.size()) {
             group.normEnd = fresh.normalized.size();
         }
@@ -527,7 +547,9 @@ bool SearchEngine::loadPack(int index, std::string *error) {
 }
 
 bool SearchEngine::search(const std::string &query, int languageIndex,
-                          std::vector<SearchResult> &out, std::string *error) {
+                          std::vector<SearchResult> &out, std::string *error,
+                          const std::atomic<bool> *cancel,
+                          const std::function<void(int, int)> &progress) {
     out.clear();
     if (languageIndex < -1 || languageIndex > 1) {
         if (error) *error = "language index out of range";
@@ -539,10 +561,19 @@ bool SearchEngine::search(const std::string &query, int languageIndex,
     int firstPack = languageIndex < 0 ? 0 : languageIndex;
     int lastPack = languageIndex < 0 ? 1 : languageIndex;
     for (int index = firstPack; index <= lastPack; ++index) {
-        if (!loadPack(index, error)) return false;
+        if (cancel && cancel->load()) {
+            if (error) *error = "cancelled";
+            return false;
+        }
+        if (!loadPack(index, error, cancel)) return false;
         const Pack &pack = m_packs[index];
         const std::string &norm = pack.normalized;
+        size_t groupCounter = 0;
         for (const Group &group : pack.groups) {
+            if (cancel && ((++groupCounter & 0xFF) == 0) && cancel->load()) {
+                if (error) *error = "cancelled";
+                return false;
+            }
             if (group.normEnd <= group.normOffset) continue;
             bool allFound = true;
             size_t earliestPos = std::string::npos;
@@ -562,12 +593,13 @@ bool SearchEngine::search(const std::string &query, int languageIndex,
                 }
             }
             if (!allFound || earliestPos == std::string::npos) continue;
-            if (earliestPos >= pack.boundaries.size()) continue;
-            const size_t normEndPos = earliestPos + earliestLen;
-            const size_t matchEnd = normEndPos < pack.boundaries.size()
-                ? pack.boundaries[normEndPos]
-                : pack.text.size();
-            const size_t matchStart = pack.boundaries[earliestPos];
+            if (earliestPos >= norm.size()) continue;
+            const size_t normEndPos =
+                std::min(norm.size(), earliestPos + earliestLen);
+            const size_t matchStart = sourceOffsetForNorm(
+                pack.checkpoints, pack.text, earliestPos);
+            const size_t matchEnd = sourceOffsetForNorm(
+                pack.checkpoints, pack.text, normEndPos);
 
             size_t recordIndex = group.firstRecord;
             for (size_t r = group.firstRecord;
@@ -595,9 +627,10 @@ bool SearchEngine::search(const std::string &query, int languageIndex,
             result.hadith = group.hadith;
             result.languageIndex = index;
             result.languageKey = pack.key;
-            result.snippet = buildSnippet(segment, relStart, relEnd);
+            result.snippet = buildSearchSnippet(segment, relStart, relEnd);
             out.push_back(std::move(result));
         }
+        if (progress) progress(index - firstPack + 1, lastPack - firstPack + 1);
     }
     std::stable_sort(out.begin(), out.end(),
                      [](const SearchResult &a, const SearchResult &b) {

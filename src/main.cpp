@@ -13,7 +13,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     HANDLE mutex =
         CreateMutexW(nullptr, FALSE, L"Local\\IsnadSingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(MainWindow::className(), nullptr);
+        HWND existing = nullptr;
+        for (int attempt = 0; attempt < 60; ++attempt) {
+            existing = FindWindowW(MainWindow::className(), nullptr);
+            if (existing) break;
+            Sleep(50);
+        }
         if (existing) {
             const UINT showMessage = MainWindow::showWindowMessage();
             if (showMessage != 0) {
@@ -22,6 +27,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
             else ShowWindow(existing, SW_SHOW);
             SetForegroundWindow(existing);
+        } else {
+            MessageBoxW(nullptr, L"Иснад уже запущен.",
+                        L"Иснад", MB_OK | MB_ICONINFORMATION);
         }
         CloseHandle(mutex);
         return 0;

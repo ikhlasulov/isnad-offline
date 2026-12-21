@@ -3,6 +3,7 @@
 #include "render.h"
 #include "resource.h"
 #include "util.h"
+#include "version.h"
 
 #include <commctrl.h>
 #include <richedit.h>
@@ -42,11 +43,11 @@ void applyDialogIcon(HWND dlg) {
     HICON large = static_cast<HICON>(LoadImageW(
         instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
         GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
-        LR_DEFAULTCOLOR));
+        LR_DEFAULTCOLOR | LR_SHARED));
     HICON small = static_cast<HICON>(LoadImageW(
         instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-        LR_DEFAULTCOLOR));
+        LR_DEFAULTCOLOR | LR_SHARED));
     if (large) {
         SendMessageW(dlg, WM_SETICON, ICON_BIG,
                      reinterpret_cast<LPARAM>(large));
@@ -441,14 +442,14 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             HICON appIcon = static_cast<HICON>(LoadImageW(
                 instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
                 GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
-                LR_DEFAULTCOLOR));
+                LR_DEFAULTCOLOR | LR_SHARED));
             if (appIcon) {
                 SendMessageW(icon, STM_SETICON,
                              reinterpret_cast<WPARAM>(appIcon), 0);
             }
         }
-        const wchar_t *text =
-            L"Версия 1.0.5\r\n\r\n"
+        const std::wstring text =
+            std::wstring(L"Версия ") + APP_VERSION + L"\r\n\r\n"
             L"Офлайн-читалка сборников хадисов на русском и арабском "
             L"языках.\r\n\r\n"
             L"Источник текстов: isnad.link — 9 сборников хадисов "
@@ -458,7 +459,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             L"ас-сахиха).\r\n\r\n"
             L"Шрифт арабского текста: системный Tahoma.\r\n\r\n"
             L"Программа работает без интернета и не собирает данные.";
-        SetDlgItemTextW(dlg, IDC_ABOUT_TEXT, text);
+        SetDlgItemTextW(dlg, IDC_ABOUT_TEXT, text.c_str());
         if (HWND ok = GetDlgItem(dlg, IDOK)) SetFocus(ok);
         return FALSE;
     }

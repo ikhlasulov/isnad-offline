@@ -84,6 +84,6 @@ bool AppSettings::load(const std::wstring &path) {
     return true;
 }
 
-bool AppSettings::save(const std::wstring &path) const {
-    return writeFileAtomicUtf8(path, settingsToJson(*this).dump(2));
+bool AppSettings::save(const std::wstring &path, std::wstring *error) const {
+    return writeFileAtomicUtf8(path, settingsToJson(*this).dump(2), error);
 }

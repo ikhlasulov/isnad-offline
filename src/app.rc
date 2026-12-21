@@ -3,7 +3,7 @@
 #include <commctrl.h>
 #include "resource.h"
 
-1 24 "app.manifest"
+1 24 "gen_version.manifest"
 
 IDI_APP ICON "assets/app.ico"
 

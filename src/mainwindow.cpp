@@ -8,6 +8,7 @@
 #include <richedit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cwchar>
 #include <iterator>
@@ -21,7 +22,8 @@
 namespace {
 
 const wchar_t *const kWindowTitle = L"Иснад";
-const int kMaxDisplayedResults = 1000;
+const UINT kSearchDoneMessage = WM_APP + 42;
+const UINT kSearchProgressMessage = WM_APP + 43;
 const UINT kLazyLoadMessage = WM_APP + 41;
 
 const wchar_t *const kSearchHelpText =
@@ -160,6 +162,17 @@ LRESULT CALLBACK readerSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
 
 }  // namespace
 
+struct SearchJob {
+    MainWindow *window = nullptr;
+    std::string query;
+    std::wstring queryWide;
+    int languageIndex = 0;
+    std::vector<SearchResult> results;
+    std::string error;
+    bool ok = false;
+    std::atomic<bool> cancelled{false};
+};
+
 MainWindow::MainWindow(HINSTANCE instance, AppSettings *settings,
                        HadithData *data, std::wstring settingsPath)
     : m_instance(instance),
@@ -190,7 +203,7 @@ bool MainWindow::create(int showCommand) {
     const HICON smallIcon = static_cast<HICON>(LoadImageW(
         m_instance, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-        LR_DEFAULTCOLOR));
+        LR_DEFAULTCOLOR | LR_SHARED));
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -209,29 +222,28 @@ bool MainWindow::create(int showCommand) {
     HMENU menu = LoadMenuW(m_instance, MAKEINTRESOURCEW(IDR_MAINMENU));
 
     HDC screen = GetDC(nullptr);
-    const int screenDpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
-    int width = MulDiv(m_settings->windowW, screenDpi > 0 ? screenDpi : 96, 96);
-    int height =
-        MulDiv(m_settings->windowH, screenDpi > 0 ? screenDpi : 96, 96);
+    int screenDpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
+    if (screen) ReleaseDC(nullptr, screen);
+    if (screenDpi < 72 || screenDpi > 480) screenDpi = 96;
+    int width = MulDiv(m_settings->windowW, screenDpi, 96);
+    int height = MulDiv(m_settings->windowH, screenDpi, 96);
     int x = CW_USEDEFAULT;
     int y = CW_USEDEFAULT;
     if (m_settings->windowSaved && m_settings->windowW >= 720
         && m_settings->windowH >= 560) {
-        width = m_settings->windowW;
-        height = m_settings->windowH;
-        RECT proposed{m_settings->windowX, m_settings->windowY,
-                      m_settings->windowX + width,
-                      m_settings->windowY + height};
+        const int savedX = MulDiv(m_settings->windowX, screenDpi, 96);
+        const int savedY = MulDiv(m_settings->windowY, screenDpi, 96);
+        RECT proposed{savedX, savedY, savedX + width, savedY + height};
         HMONITOR monitor = MonitorFromRect(&proposed, MONITOR_DEFAULTTONEAREST);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
         if (monitor && GetMonitorInfoW(monitor, &info)) {
             RECT visible{};
             IntersectRect(&visible, &proposed, &info.rcWork);
-            if ((visible.right - visible.left) >= 140
-                && (visible.bottom - visible.top) >= 90) {
-                x = m_settings->windowX;
-                y = m_settings->windowY;
+            if ((visible.right - visible.left) >= MulDiv(200, screenDpi, 96)
+                && (visible.bottom - visible.top) >= MulDiv(120, screenDpi, 96)) {
+                x = savedX;
+                y = savedY;
             } else {
                 x = info.rcWork.left
                     + std::max(0, static_cast<int>(
@@ -243,8 +255,8 @@ bool MainWindow::create(int showCommand) {
                           / 2));
             }
         } else {
-            x = m_settings->windowX;
-            y = m_settings->windowY;
+            x = savedX;
+            y = savedY;
         }
     }
     if (screen) ReleaseDC(nullptr, screen);
@@ -326,6 +338,16 @@ bool MainWindow::onCreate() {
 }
 
 void MainWindow::onDestroy() {
+    if (m_searchJob) {
+        m_searchJob->cancelled.store(true);
+        if (m_searchThread) {
+            WaitForSingleObject(m_searchThread, INFINITE);
+            CloseHandle(m_searchThread);
+            m_searchThread = nullptr;
+        }
+        delete m_searchJob;
+        m_searchJob = nullptr;
+    }
     saveWindowState();
     if (m_titleFont && m_titleFont != m_font) DeleteObject(m_titleFont);
     if (m_boldFont && m_boldFont != m_font && m_boldFont != m_titleFont) {
@@ -539,10 +561,11 @@ void MainWindow::createControls() {
     m_searchList = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | LVS_REPORT
-            | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+            | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDATA,
         0, 0, 0, 0, m_hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SEARCH_LIST)),
         m_instance, nullptr);
+    m_hasVirtualSearchList = m_searchList != nullptr;
     ListView_SetExtendedListViewStyle(
         m_searchList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     addListColumn(m_searchList, 0, L"Сборник", 170);
@@ -1704,15 +1727,99 @@ void MainWindow::runSearchExample(const wchar_t *query) {
     if (!m_searchEdit) return;
     SetWindowTextW(m_searchEdit, query ? query : L"");
     doSearch();
-    if (m_searchList && !m_searchResults.empty()) SetFocus(m_searchList);
+    if (m_searchList) SetFocus(m_searchList);
+}
+
+DWORD WINAPI MainWindow::searchThreadProc(LPVOID param) {
+    SearchJob *job = reinterpret_cast<SearchJob *>(param);
+    if (!job || !job->window) return 0;
+    MainWindow *window = job->window;
+    job->ok = window->m_search.search(
+        job->query, job->languageIndex, job->results, &job->error,
+        &job->cancelled, [window](int step, int total) {
+            if (window->m_hwnd) {
+                PostMessageW(window->m_hwnd, kSearchProgressMessage,
+                             static_cast<WPARAM>(step),
+                             static_cast<LPARAM>(total));
+            }
+        });
+    if (window->m_hwnd) {
+        PostMessageW(window->m_hwnd, kSearchDoneMessage, 0,
+                     reinterpret_cast<LPARAM>(job));
+    }
+    return 0;
+}
+
+void MainWindow::cancelSearch() {
+    if (!m_searchJob) return;
+    m_searchJob->cancelled.store(true);
+    setControlText(m_searchCount, L"Отмена поиска…");
+    if (m_searchButton) EnableWindow(m_searchButton, FALSE);
+}
+
+void MainWindow::finishSearch(SearchJob *job) {
+    if (!job) return;
+    if (m_searchThread) {
+        CloseHandle(m_searchThread);
+        m_searchThread = nullptr;
+    }
+    if (job != m_searchJob) {
+        delete job;
+        return;
+    }
+    m_searchJob = nullptr;
+    if (m_searchButton) {
+        EnableWindow(m_searchButton, TRUE);
+        SetWindowTextW(m_searchButton, L"Найти");
+    }
+    const bool cancelled = job->cancelled.load();
+    if (!cancelled && job->ok) {
+        m_lastSearchQuery = job->queryWide;
+        m_lastSearchQueryUtf8 = job->query;
+        m_searchResults = std::move(job->results);
+        const int total = static_cast<int>(m_searchResults.size());
+        m_suppressListEvents = true;
+        ListView_DeleteAllItems(m_searchList);
+        if (m_hasVirtualSearchList) {
+            ListView_SetItemCountEx(m_searchList, total,
+                                    LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
+            InvalidateRect(m_searchList, nullptr, TRUE);
+        }
+        m_suppressListEvents = false;
+        std::wstring countText;
+        if (total == 0) {
+            countText = L"Ничего не найдено";
+        } else {
+            countText = L"Найдено: " + std::to_wstring(total);
+        }
+        setControlText(m_searchCount, countText);
+        updateSearchColumns();
+    } else {
+        m_searchResults.clear();
+        ListView_SetItemCountEx(m_searchList, 0, 0);
+        if (cancelled) {
+            setControlText(m_searchCount, L"Поиск отменён");
+        } else {
+            const std::wstring message = L"Не удалось выполнить поиск.\n"
+                + (job->error.empty() ? std::wstring() : wide(job->error));
+            MessageBoxW(m_hwnd, message.c_str(), L"Поиск",
+                        MB_OK | MB_ICONWARNING);
+            setControlText(m_searchCount, L"");
+        }
+    }
+    delete job;
 }
 
 void MainWindow::doSearch() {
     if (!m_searchEdit || !m_searchList) return;
+    if (m_searchJob) {
+        cancelSearch();
+        return;
+    }
     const std::wstring query = trimWide(controlText(m_searchEdit));
-    m_searchResults.clear();
-    ListView_DeleteAllItems(m_searchList);
     if (query.empty()) {
+        m_searchResults.clear();
+        ListView_SetItemCountEx(m_searchList, 0, 0);
         m_lastSearchQuery.clear();
         m_lastSearchQueryUtf8.clear();
         setControlText(m_searchCount, L"Введите запрос для поиска");
@@ -1721,70 +1828,44 @@ void MainWindow::doSearch() {
     const int sel = static_cast<int>(
         SendMessageW(m_searchLanguage, CB_GETCURSEL, 0, 0));
     const int languageIndex = sel == 1 ? 1 : (sel == 2 ? -1 : 0);
-    HCURSOR previousCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    std::string error;
-    const bool ok = m_search.search(utf8(query), languageIndex,
-                                    m_searchResults, &error);
-    SetCursor(previousCursor);
-    if (!ok) {
-        m_lastSearchQuery.clear();
-        m_lastSearchQueryUtf8.clear();
-        const std::wstring message = L"Не удалось выполнить поиск.\n"
-            + (error.empty() ? std::wstring() : wide(error));
-        MessageBoxW(m_hwnd, message.c_str(), L"Поиск",
-                    MB_OK | MB_ICONWARNING);
+    SearchJob *job = new SearchJob;
+    job->window = this;
+    job->query = utf8(query);
+    job->queryWide = query;
+    job->languageIndex = languageIndex;
+    m_searchJob = job;
+    m_searchResults.clear();
+    ListView_SetItemCountEx(m_searchList, 0, 0);
+    setControlText(m_searchCount, L"Поиск…");
+    if (m_searchButton) {
+        SetWindowTextW(m_searchButton, L"Отмена");
+        EnableWindow(m_searchButton, TRUE);
+    }
+    m_searchThread = CreateThread(nullptr, 0, &MainWindow::searchThreadProc,
+                                  job, 0, nullptr);
+    if (!m_searchThread) {
+        const DWORD code = GetLastError();
+        m_searchJob = nullptr;
+        delete job;
+        if (m_searchButton) SetWindowTextW(m_searchButton, L"Найти");
+        MessageBoxW(m_hwnd,
+                    (L"Не удалось запустить поток поиска (код "
+                     + std::to_wstring(code) + L").").c_str(),
+                    L"Поиск", MB_OK | MB_ICONERROR);
         setControlText(m_searchCount, L"");
-        return;
     }
-    m_lastSearchQuery = query;
-    m_lastSearchQueryUtf8 = utf8(query);
-    const int total = static_cast<int>(m_searchResults.size());
-    const int shown = std::min(total, kMaxDisplayedResults);
-    m_suppressListEvents = true;
-    ListView_DeleteAllItems(m_searchList);
-    for (int i = 0; i < shown; ++i) {
-        const SearchResult &result = m_searchResults[static_cast<size_t>(i)];
-        const BookInfo *info = m_data ? m_data->bookInfo(result.book) : nullptr;
-        std::wstring bookName = info ? wide(info->title)
-                                     : L"Сборник " + std::to_wstring(result.book);
-        const bool arabic = result.languageIndex == 1;
-        const std::wstring snippet = arabic
-            ? sanitizeArabicText(wide(result.snippet))
-            : sanitizeTranslationText(wide(result.snippet));
-        std::vector<std::wstring> values = {
-            bookName,
-            std::to_wstring(result.hadith),
-            arabic ? L"Арабский" : L"Русский",
-            snippet,
-        };
-        addListRow(m_searchList, i, values);
-        LVITEMW item{};
-        item.mask = LVIF_PARAM;
-        item.iItem = i;
-        item.lParam = i;
-        ListView_SetItem(m_searchList, &item);
-    }
-    m_suppressListEvents = false;
-    std::wstring countText;
-    if (total == 0) {
-        countText = L"Ничего не найдено";
-    } else if (total > shown) {
-        countText = L"Найдено: " + std::to_wstring(total)
-            + L" (показаны первые " + std::to_wstring(shown) + L")";
-    } else {
-        countText = L"Найдено: " + std::to_wstring(total);
-    }
-    setControlText(m_searchCount, countText);
-    updateSearchColumns();
 }
 
 void MainWindow::activateSearchResult(int row) {
     if (!m_searchList || row < 0) return;
-    LVITEMW item{};
-    item.mask = LVIF_PARAM;
-    item.iItem = row;
-    if (!ListView_GetItem(m_searchList, &item)) return;
-    const int index = static_cast<int>(item.lParam);
+    int index = row;
+    if (!m_hasVirtualSearchList) {
+        LVITEMW item{};
+        item.mask = LVIF_PARAM;
+        item.iItem = row;
+        if (!ListView_GetItem(m_searchList, &item)) return;
+        index = static_cast<int>(item.lParam);
+    }
     if (index < 0
         || index >= static_cast<int>(m_searchResults.size())) {
         return;
@@ -1869,7 +1950,13 @@ void MainWindow::executeCommand(int id) {
 
 void MainWindow::saveSettings() {
     if (!m_settings || m_settingsPath.empty()) return;
-    m_settings->save(m_settingsPath);
+    std::wstring error;
+    if (m_settings->save(m_settingsPath, &error)) return;
+    const std::wstring message =
+        L"Не удалось сохранить параметры:\n" + m_settingsPath + L"\n\n"
+        + error;
+    MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
+                MB_OK | MB_ICONERROR);
 }
 
 void MainWindow::saveWindowState() {
@@ -1891,12 +1978,13 @@ void MainWindow::saveWindowState() {
     }
     const int width = rect.right - rect.left;
     const int height = rect.bottom - rect.top;
-    if (width >= 720 && height >= 560) {
+    const int dpi = m_dpi > 0 ? m_dpi : 96;
+    if (MulDiv(width, 96, dpi) >= 720 && MulDiv(height, 96, dpi) >= 560) {
         m_settings->windowSaved = true;
-        m_settings->windowX = rect.left;
-        m_settings->windowY = rect.top;
-        m_settings->windowW = width;
-        m_settings->windowH = height;
+        m_settings->windowX = MulDiv(rect.left, 96, dpi);
+        m_settings->windowY = MulDiv(rect.top, 96, dpi);
+        m_settings->windowW = MulDiv(width, 96, dpi);
+        m_settings->windowH = MulDiv(height, 96, dpi);
         m_settings->windowMaximized = maximized;
     }
     m_settings->activeTab = m_tabIndex;
@@ -1937,6 +2025,42 @@ LRESULT MainWindow::handleNotify(LPARAM lParam) {
         return 0;
     }
     if (header->hwndFrom == m_searchList) {
+        if (header->code == LVN_GETDISPINFOW) {
+            auto *disp = reinterpret_cast<NMLVDISPINFOW *>(lParam);
+            const int row = disp ? disp->item.iItem : -1;
+            if (!disp || row < 0
+                || row >= static_cast<int>(m_searchResults.size())) {
+                return 0;
+            }
+            if (disp->item.mask & LVIF_TEXT) {
+                const SearchResult &result =
+                    m_searchResults[static_cast<size_t>(row)];
+                const int col = disp->item.iSubItem;
+                std::wstring text;
+                if (col == 0) {
+                    const BookInfo *info =
+                        m_data ? m_data->bookInfo(result.book) : nullptr;
+                    text = info ? wide(info->title)
+                        : L"Сборник " + std::to_wstring(result.book);
+                } else if (col == 1) {
+                    text = std::to_wstring(result.hadith);
+                } else if (col == 2) {
+                    text = result.languageIndex == 1
+                        ? L"Арабский" : L"Русский";
+                } else {
+                    const bool arabic = result.languageIndex == 1;
+                    text = arabic
+                        ? sanitizeArabicText(wide(result.snippet))
+                        : sanitizeTranslationText(wide(result.snippet));
+                }
+                if (col >= 0 && col < 4) {
+                    m_searchDispText[col] = std::move(text);
+                    disp->item.pszText =
+                        const_cast<wchar_t *>(m_searchDispText[col].c_str());
+                }
+            }
+            return 0;
+        }
         if (header->code == NM_DBLCLK) {
             const int row =
                 ListView_GetNextItem(m_searchList, -1, LVNI_SELECTED);
@@ -2004,6 +2128,16 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     case kLazyLoadMessage:
         maybeLoadMoreHadiths();
+        return 0;
+    case kSearchProgressMessage:
+        if (m_searchJob && !m_searchJob->cancelled.load()) {
+            setControlText(m_searchCount,
+                           L"Поиск… (" + std::to_wstring(wParam) + L" из "
+                               + std::to_wstring(lParam) + L")");
+        }
+        return 0;
+    case kSearchDoneMessage:
+        finishSearch(reinterpret_cast<SearchJob *>(lParam));
         return 0;
     case WM_TIMER:
         if (wParam == 1) {
@@ -2087,13 +2221,15 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         if (id == IDC_SEARCH_LANGUAGE && notification == CBN_SELCHANGE) {
             if (!m_lastSearchQuery.empty()
-                && trimWide(controlText(m_searchEdit)) == m_lastSearchQuery) {
+                && trimWide(controlText(m_searchEdit)) == m_lastSearchQuery
+                && !m_searchJob) {
                 doSearch();
             }
             return 0;
         }
         if (id == IDC_SEARCH_BUTTON && notification == BN_CLICKED) {
-            doSearch();
+            if (m_searchJob) cancelSearch();
+            else doSearch();
             return 0;
         }
         if (id >= IDM_PREV_BOOK && id <= IDM_ABOUT) {

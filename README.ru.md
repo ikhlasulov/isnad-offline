@@ -175,7 +175,7 @@ make test
 ./test-wine.sh
 ```
 
-Ожидаемый результат: `47940 passed, 0 failed`. `./test-wine.sh` также
+Ожидаемый результат: `47955 passed, 0 failed`. `./test-wine.sh` также
 запускает приложение в Wine/Xvfb и сохраняет `tests/out/app.png` и
 `tests/out/search.png`.
 

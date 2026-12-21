@@ -22,3 +22,13 @@
 ../dev-garage/scripts/make-release.sh .
 ../dev-garage/scripts/gui.sh .
 ```
+
+
+## Общая база
+
+Модули `json`, `atomic_file`, `text_util` (и `search_text` в quran/isnad)
+лежат в `third_party/win32-common/src` и синхронизируются из соседнего
+репозитория `../win32-common` командой `python3 ../win32-common/tools/sync_common.py`.
+Не редактируйте копии внутри `third_party/win32-common` вручную.
+Версия приложения берётся из `VERSION`; `tools/gen_version.py` генерирует
+`build/gen/version.h`, `version.rc`, `version.iss` и манифест.

@@ -9,8 +9,9 @@
 #endif
 #include <windows.h>
 
-std::string utf8(const std::wstring &text);
-std::wstring wide(const std::string &text);
+#include "atomic_file.h"
+#include "text_util.h"
+
 std::wstring lowerWide(const std::wstring &text);
 std::string lowerUtf8(const std::string &text);
 std::wstring trimWide(const std::wstring &text);
@@ -19,12 +20,8 @@ std::wstring exePath();
 std::wstring exeDirectory();
 std::wstring getEnvW(const wchar_t *name);
 std::wstring dataDirectory();
-bool ensureDirectory(const std::wstring &path);
 
-bool readFileUtf8(const std::wstring &path, std::string &out);
-bool writeFileAtomicUtf8(const std::wstring &path, const std::string &data);
 
-std::string trim(const std::string &value);
 std::string normalizeSpaces(const std::string &value);
 
 // Decode a little-endian integer from four bytes.

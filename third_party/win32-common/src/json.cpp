@@ -1,11 +1,12 @@
 #include "json.h"
 
-#include "util.h"
+#include "text_util.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -127,14 +128,63 @@ private:
     }
 
     bool parseNumber(Json &out) {
-        const char *start = m_text.c_str() + m_pos;
-        char *end = nullptr;
-        double value = std::strtod(start, &end);
-        if (end == start) {
+        const size_t begin = m_pos;
+        size_t p = m_pos;
+        if (p < m_text.size() && m_text[p] == '-') ++p;
+        if (p >= m_text.size()) {
             fail("invalid number");
             return false;
         }
-        m_pos += static_cast<size_t>(end - start);
+        if (m_text[p] == '0') {
+            ++p;
+            if (p < m_text.size() && m_text[p] >= '0' && m_text[p] <= '9') {
+                fail("leading zero in number");
+                return false;
+            }
+        } else if (m_text[p] >= '1' && m_text[p] <= '9') {
+            while (p < m_text.size() && m_text[p] >= '0'
+                   && m_text[p] <= '9') {
+                ++p;
+            }
+        } else {
+            fail("invalid number");
+            return false;
+        }
+        if (p < m_text.size() && m_text[p] == '.') {
+            ++p;
+            if (p >= m_text.size() || m_text[p] < '0' || m_text[p] > '9') {
+                fail("invalid fraction");
+                return false;
+            }
+            while (p < m_text.size() && m_text[p] >= '0'
+                   && m_text[p] <= '9') {
+                ++p;
+            }
+        }
+        if (p < m_text.size() && (m_text[p] == 'e' || m_text[p] == 'E')) {
+            ++p;
+            if (p < m_text.size() && (m_text[p] == '+' || m_text[p] == '-')) {
+                ++p;
+            }
+            if (p >= m_text.size() || m_text[p] < '0' || m_text[p] > '9') {
+                fail("invalid exponent");
+                return false;
+            }
+            while (p < m_text.size() && m_text[p] >= '0'
+                   && m_text[p] <= '9') {
+                ++p;
+            }
+        }
+        const size_t length = p - begin;
+        const std::string token = m_text.substr(begin, length);
+        char *end = nullptr;
+        const double value = std::strtod(token.c_str(), &end);
+        if (!end || end != token.c_str() + token.size()
+            || !std::isfinite(value)) {
+            fail("number out of range");
+            return false;
+        }
+        m_pos = p;
         out = Json(value);
         return true;
     }
@@ -197,19 +247,25 @@ private:
                     return false;
                 }
                 if (cp >= 0xd800 && cp <= 0xdbff) {
-                    if (m_pos + 2 <= m_text.size() && m_text[m_pos] == '\\'
-                        && m_text[m_pos + 1] == 'u') {
-                        m_pos += 2;
-                        uint32_t low = 0;
-                        if (!parseHex4(low)) {
-                            fail("bad surrogate");
-                            return false;
-                        }
-                        if (low >= 0xdc00 && low <= 0xdfff) {
-                            cp = 0x10000 + ((cp - 0xd800) << 10)
-                                + (low - 0xdc00);
-                        }
+                    if (m_pos + 2 > m_text.size() || m_text[m_pos] != '\\'
+                        || m_text[m_pos + 1] != 'u') {
+                        fail("unpaired high surrogate");
+                        return false;
                     }
+                    m_pos += 2;
+                    uint32_t low = 0;
+                    if (!parseHex4(low)) {
+                        fail("bad surrogate");
+                        return false;
+                    }
+                    if (low < 0xdc00 || low > 0xdfff) {
+                        fail("invalid surrogate pair");
+                        return false;
+                    }
+                    cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+                } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+                    fail("unpaired low surrogate");
+                    return false;
                 }
                 appendUtf8(out, cp);
                 break;
@@ -342,11 +398,20 @@ double Json::asDouble(double fallback) const {
 }
 
 int Json::asInt(int fallback) const {
-    return m_type == Type::Number ? static_cast<int>(m_number) : fallback;
+    if (m_type != Type::Number || !std::isfinite(m_number)) return fallback;
+    if (m_number < static_cast<double>(std::numeric_limits<int>::min())
+        || m_number > static_cast<double>(std::numeric_limits<int>::max())) {
+        return fallback;
+    }
+    return static_cast<int>(m_number);
 }
 
 int64_t Json::asInt64(int64_t fallback) const {
-    return m_type == Type::Number ? static_cast<int64_t>(m_number) : fallback;
+    if (m_type != Type::Number || !std::isfinite(m_number)) return fallback;
+    const double minValue = -9223372036854775808.0;
+    const double maxValue = 9223372036854775808.0;
+    if (m_number < minValue || m_number >= maxValue) return fallback;
+    return static_cast<int64_t>(m_number);
 }
 
 std::string Json::asString(const std::string &fallback) const {
@@ -436,7 +501,7 @@ void Json::dumpTo(std::string &out, int indent, int depth) const {
         break;
     case Type::Number: {
         if (!std::isfinite(m_number)) {
-            out += "0";
+            out += "null";
             break;
         }
         double rounded = std::round(m_number);
