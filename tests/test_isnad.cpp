@@ -148,16 +148,16 @@ void testSettings() {
 void testSanitizers() {
     CHECK(sanitizeArabicText(L"\u06D6") == L"\u0635\u0644\u0649");
     CHECK(sanitizeArabicText(L"\u06E9") == L"\u0633\u062C\u062F\u0629");
-    CHECK(sanitizeArabicText(L"\uFD3F") == L"(");
-    CHECK(sanitizeArabicText(L"\uFD3E") == L")");
+    CHECK(sanitizeArabicText(L"\uFD3F").empty());
+    CHECK(sanitizeArabicText(L"\uFD3E").empty());
     CHECK(sanitizeArabicText(L"\uFDFA")
           == L"\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 "
              L"\u0639\u0644\u064A\u0647 \u0648\u0633\u0644\u0645");
     CHECK(sanitizeArabicText(L"\uFDFB")
           == L"\u062C\u0644 \u062C\u0644\u0627\u0644\u0647");
 
-    CHECK(sanitizeTranslationText(L"\uFD3F") == L"(");
-    CHECK(sanitizeTranslationText(L"\uFD3E") == L")");
+    CHECK(sanitizeTranslationText(L"\uFD3F").empty());
+    CHECK(sanitizeTranslationText(L"\uFD3E").empty());
     CHECK(sanitizeTranslationText(L"\uFDFA")
           == L"мир ему и благословение Аллаха");
     CHECK(sanitizeTranslationText(L"\uFDFB") == L"велик Его величие");
@@ -198,6 +198,22 @@ void testSanitizers() {
           != std::wstring::npos);
     CHECK(russian.find(L"велик Его величие") != std::wstring::npos);
     CHECK(russian.find(L"\u00A0") == std::wstring::npos);
+
+    // Unbalanced, reversed and malformed brackets are repaired so a lone
+    // bracket cannot be reordered unpredictably by RichEdit's bidi engine.
+    CHECK(sanitizeTranslationText(L"Текст (без конца")
+          == L"Текст без конца");
+    CHECK(sanitizeTranslationText(L"Текст без начала)")
+          == L"Текст без начала");
+    CHECK(sanitizeTranslationText(L"Слово )قَانِتِينَ( означает")
+          == L"Слово قَانِتِينَ означает");
+    CHECK(sanitizeTranslationText(L"Ссылка [Аят [сура: 186]")
+          == L"Ссылка Аят [сура: 186]");
+    CHECK(sanitizeTranslationText(L"Слово (قانتين) значит")
+          == L"Слово \u200E(\u200Eقانتين\u200E)\u200E значит");
+    CHECK(sanitizeArabicText(L"نص (قوس)")
+          == L"نص \u200F(\u200Fقوس\u200F)\u200F");
+    CHECK(sanitizeArabicText(L"نص (مفتوح") == L"نص مفتوح");
 }
 
 void testSearchNormalization() {

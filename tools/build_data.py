@@ -55,6 +55,104 @@ OPENING_AFTER_SALAWAT = set("([{«‹„“")
 TIGHT_PUNCTUATION = set(".,;:!?…)]}»›”\"'")
 
 
+
+_OPEN_BRACKETS = "([{\u00ab\u2039"
+_CLOSE_BRACKETS = ")]}\u00bb\u203a"
+_MATCH_OPEN = {")": "(", "]": "[", "}": "{", "\u00bb": "\u00ab", "\u203a": "\u2039"}
+_MATCH_CLOSE = {"(": ")", "[": "]", "{": "}", "\u00ab": "\u00bb", "\u2039": "\u203a"}
+
+
+def _bracket_balance_score(line: str, flip_ornate: bool) -> int:
+    stack: list[str] = []
+    bad = 0
+    for ch in line:
+        if ch == "\ufd3e":
+            ch = ")" if flip_ornate else "("
+        elif ch == "\ufd3f":
+            ch = "(" if flip_ornate else ")"
+        if ch in _OPEN_BRACKETS:
+            stack.append(ch)
+        elif ch in _CLOSE_BRACKETS:
+            if stack and stack[-1] == _MATCH_OPEN[ch]:
+                stack.pop()
+            else:
+                bad += 1
+    return bad + len(stack)
+
+
+def _normalize_bracket_line(line: str) -> str:
+    flip = False
+    if "\ufd3e" in line or "\ufd3f" in line:
+        score_a = _bracket_balance_score(line, False)
+        score_b = _bracket_balance_score(line, True)
+        if score_b < score_a:
+            flip = True
+        elif score_a == score_b:
+            pos_e = line.find("\ufd3e")
+            pos_f = line.find("\ufd3f")
+            first_is_e = pos_e >= 0 and (pos_f < 0 or pos_e < pos_f)
+            flip = not first_is_e
+
+    mapped: list[str] = []
+    for ch in line:
+        if ch == "\ufd3e":
+            mapped.append(")" if flip else "(")
+        elif ch == "\ufd3f":
+            mapped.append("(" if flip else ")")
+        else:
+            mapped.append(ch)
+    ascii_line = "".join(mapped)
+
+    stack: list[tuple[str, int]] = []
+    keep = [False] * len(ascii_line)
+    replaced = list(ascii_line)
+    for i, ch in enumerate(ascii_line):
+        if ch in _OPEN_BRACKETS:
+            stack.append((ch, i))
+            continue
+        if ch not in _CLOSE_BRACKETS:
+            continue
+        want = _MATCH_OPEN[ch]
+        found = -1
+        for k in range(len(stack) - 1, -1, -1):
+            if stack[k][0] == want:
+                found = k
+                break
+        if found >= 0:
+            opener = stack[found]
+            del stack[found:]
+            keep[opener[1]] = True
+            keep[i] = True
+        elif stack:
+            opener = stack.pop()
+            replaced[i] = _MATCH_CLOSE[opener[0]]
+            keep[opener[1]] = True
+            keep[i] = True
+
+    clean: list[str] = []
+    for i, ch in enumerate(ascii_line):
+        if ch in _OPEN_BRACKETS or ch in _CLOSE_BRACKETS:
+            if not keep[i]:
+                continue
+            ch = replaced[i]
+        clean.append(ch)
+    return "".join(clean)
+
+
+def normalize_brackets_text(text: str) -> str:
+    out: list[str] = []
+    start = 0
+    while start <= len(text):
+        end = start
+        while end < len(text) and text[end] not in "\r\n":
+            end += 1
+        out.append(_normalize_bracket_line(text[start:end]))
+        if end >= len(text):
+            break
+        out.append(text[end])
+        start = end + 1
+    return "".join(out)
+
 def apply_salawat_punctuation(text: str) -> str:
     """Set off the Russian salawat phrase with commas as an appositive.
 
@@ -106,10 +204,6 @@ def sanitize_russian(text: str) -> str:
             out.append(SALAWAT_TOKEN)
         elif cp == 0xFDFB:
             out.append(JALLA_RU)
-        elif cp == 0xFD3E:
-            out.append(")")
-        elif cp == 0xFD3F:
-            out.append("(")
         elif cp in QURAN_SIGNS:
             out.append(QURAN_SIGNS[cp])
         elif 0x06D6 <= cp <= 0x06ED:
@@ -118,7 +212,8 @@ def sanitize_russian(text: str) -> str:
             out.append(" ")
         else:
             out.append(ch)
-    return apply_salawat_punctuation(WS_RE.sub(" ", "".join(out)).strip())
+    return normalize_brackets_text(
+        apply_salawat_punctuation(WS_RE.sub(" ", "".join(out)).strip()))
 
 
 def sanitize_arabic(text: str) -> str:
@@ -131,10 +226,6 @@ def sanitize_arabic(text: str) -> str:
             out.append(SALAWAT_AR)
         elif cp == 0xFDFB:
             out.append(JALLA_AR)
-        elif cp == 0xFD3F:
-            out.append("(")
-        elif cp == 0xFD3E:
-            out.append(")")
         elif cp in QURAN_SIGNS:
             out.append(QURAN_SIGNS[cp])
         elif 0x06D6 <= cp <= 0x06ED:
@@ -143,7 +234,7 @@ def sanitize_arabic(text: str) -> str:
             out.append(" ")
         else:
             out.append(ch)
-    return WS_RE.sub(" ", "".join(out)).strip()
+    return normalize_brackets_text(WS_RE.sub(" ", "".join(out)).strip())
 
 
 class BlockTextParser(HTMLParser):

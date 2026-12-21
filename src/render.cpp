@@ -169,7 +169,189 @@ void enableRichEditBackground(HWND edit) {
     SendMessageW(edit, EM_SETBKGNDCOLOR, 0, GetSysColor(COLOR_WINDOW));
 }
 
-}  // namespace
+
+bool isDisplayOpenBracket(wchar_t ch) {
+    return ch == L'(' || ch == L'[' || ch == L'{'
+        || ch == L'\u00AB' || ch == L'\u2039';
+}
+
+bool isDisplayCloseBracket(wchar_t ch) {
+    return ch == L')' || ch == L']' || ch == L'}'
+        || ch == L'\u00BB' || ch == L'\u203A';
+}
+
+wchar_t matchingOpenBracket(wchar_t ch) {
+    switch (ch) {
+    case L')': return L'(';
+    case L']': return L'[';
+    case L'}': return L'{';
+    case L'\u00BB': return L'\u00AB';
+    case L'\u203A': return L'\u2039';
+    default: return L'\0';
+    }
+}
+
+wchar_t matchingCloseBracket(wchar_t ch) {
+    switch (ch) {
+    case L'(': return L')';
+    case L'[': return L']';
+    case L'{': return L'}';
+    case L'\u00AB': return L'\u00BB';
+    case L'\u2039': return L'\u203A';
+    default: return L'\0';
+    }
+}
+
+bool isArabicDisplayChar(wchar_t ch) {
+    return (ch >= 0x0600 && ch <= 0x06FF)
+        || (ch >= 0x0750 && ch <= 0x077F)
+        || (ch >= 0x08A0 && ch <= 0x08FF)
+        || (ch >= 0xFB50 && ch <= 0xFEFF);
+}
+
+int bracketBalanceScore(const std::wstring &line, bool flipOrnate) {
+    std::vector<wchar_t> stack;
+    int bad = 0;
+    for (wchar_t ch : line) {
+        if (ch == 0xFD3E) ch = flipOrnate ? L')' : L'(';
+        else if (ch == 0xFD3F) ch = flipOrnate ? L'(' : L')';
+        if (isDisplayOpenBracket(ch)) {
+            stack.push_back(ch);
+        } else if (isDisplayCloseBracket(ch)) {
+            if (!stack.empty()
+                && stack.back() == matchingOpenBracket(ch)) {
+                stack.pop_back();
+            } else {
+                ++bad;
+            }
+        }
+    }
+    return bad + static_cast<int>(stack.size());
+}
+
+std::wstring normalizeBracketLine(const std::wstring &line, bool rtl) {
+    bool flipOrnate = false;
+    const bool hasOrnate = line.find(static_cast<wchar_t>(0xFD3E))
+            != std::wstring::npos
+        || line.find(static_cast<wchar_t>(0xFD3F)) != std::wstring::npos;
+    if (hasOrnate) {
+        const int scoreA = bracketBalanceScore(line, false);
+        const int scoreB = bracketBalanceScore(line, true);
+        if (scoreB < scoreA) {
+            flipOrnate = true;
+        } else if (scoreA == scoreB) {
+            const size_t posE = line.find(static_cast<wchar_t>(0xFD3E));
+            const size_t posF = line.find(static_cast<wchar_t>(0xFD3F));
+            const bool firstIsE =
+                posE != std::wstring::npos
+                && (posF == std::wstring::npos || posE < posF);
+            flipOrnate = !firstIsE;
+        }
+    }
+
+    std::wstring ascii;
+    ascii.reserve(line.size());
+    for (wchar_t ch : line) {
+        if (ch == 0xFD3E) {
+            ascii.push_back(flipOrnate ? L')' : L'(');
+        } else if (ch == 0xFD3F) {
+            ascii.push_back(flipOrnate ? L'(' : L')');
+        } else {
+            ascii.push_back(ch);
+        }
+    }
+
+    struct OpenEntry {
+        wchar_t ch;
+        size_t pos;
+    };
+    std::vector<OpenEntry> stack;
+    std::vector<bool> keep(ascii.size(), false);
+    std::wstring replaced = ascii;
+    for (size_t i = 0; i < ascii.size(); ++i) {
+        const wchar_t ch = ascii[i];
+        if (isDisplayOpenBracket(ch)) {
+            stack.push_back({ch, i});
+            continue;
+        }
+        if (!isDisplayCloseBracket(ch)) continue;
+        const wchar_t want = matchingOpenBracket(ch);
+        int found = -1;
+        for (int k = static_cast<int>(stack.size()) - 1; k >= 0; --k) {
+            if (stack[static_cast<size_t>(k)].ch == want) {
+                found = k;
+                break;
+            }
+        }
+        if (found >= 0) {
+            const OpenEntry opener = stack[static_cast<size_t>(found)];
+            stack.resize(static_cast<size_t>(found));
+            keep[opener.pos] = true;
+            keep[i] = true;
+        } else if (!stack.empty()) {
+            const OpenEntry opener = stack.back();
+            stack.pop_back();
+            replaced[i] = matchingCloseBracket(opener.ch);
+            keep[opener.pos] = true;
+            keep[i] = true;
+        }
+    }
+
+    std::wstring clean;
+    clean.reserve(ascii.size());
+    bool hasArabic = false;
+    for (size_t i = 0; i < ascii.size(); ++i) {
+        wchar_t ch = ascii[i];
+        if (isDisplayOpenBracket(ch) || isDisplayCloseBracket(ch)) {
+            if (!keep[i]) continue;
+            ch = replaced[i];
+        }
+        if (isArabicDisplayChar(ch)) hasArabic = true;
+        clean.push_back(ch);
+    }
+
+    if (!rtl && !hasArabic) return clean;
+
+    // Pin bracket direction explicitly. RichEdit may otherwise resolve
+    // neutral brackets around a right-to-left insertion to the direction of
+    // that insertion (or leave a bracket at a wrapped line boundary without
+    // mirroring), which makes opening and closing brackets face the same way.
+    const wchar_t mark = rtl ? L'\u200F' : L'\u200E';
+    std::wstring wrapped;
+    wrapped.reserve(clean.size() + 16);
+    for (wchar_t ch : clean) {
+        if (isDisplayOpenBracket(ch) || isDisplayCloseBracket(ch)) {
+            if (wrapped.empty() || wrapped.back() != mark) {
+                wrapped.push_back(mark);
+            }
+            wrapped.push_back(ch);
+            wrapped.push_back(mark);
+        } else {
+            wrapped.push_back(ch);
+        }
+    }
+    return wrapped;
+}
+
+std::wstring normalizeDisplayBrackets(const std::wstring &text, bool rtl) {
+    std::wstring out;
+    out.reserve(text.size() + 32);
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = start;
+        while (end < text.size() && text[end] != L'\n' && text[end] != L'\r') {
+            ++end;
+        }
+        out += normalizeBracketLine(
+            text.substr(start, end - start), rtl);
+        if (end >= text.size()) break;
+        out.push_back(text[end]);
+        start = end + 1;
+    }
+    return out;
+}
+
+}
 
 std::wstring sanitizeArabicText(const std::wstring &text) {
     std::wstring out;
@@ -184,8 +366,6 @@ std::wstring sanitizeArabicText(const std::wstring &text) {
         case 0x06DB: out += L"\u2026"; break;
         case 0x06DC: out += L"\u0633"; break;
         case 0x06E9: out += L"\u0633\u062C\u062F\u0629"; break;
-        case 0xFD3F: out += L"("; break;
-        case 0xFD3E: out += L")"; break;
         case 0xFDFA:
             out += L"\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 "
                    L"\u0639\u0644\u064A\u0647 \u0648\u0633\u0644\u0645";
@@ -206,7 +386,7 @@ std::wstring sanitizeArabicText(const std::wstring &text) {
             break;
         }
     }
-    return out;
+    return normalizeDisplayBrackets(out, true);
 }
 
 namespace {
@@ -325,8 +505,6 @@ std::wstring sanitizeTranslationText(const std::wstring &text) {
     out.reserve(text.size() + 32);
     for (wchar_t ch : text) {
         switch (ch) {
-        case 0xFD3F: out += L"("; break;
-        case 0xFD3E: out += L")"; break;
         case 0xFDFA: out.push_back(L'\x01'); break;
         case 0xFDFB:
             out += L"\u0432\u0435\u043B\u0438\u043A \u0415\u0433\u043E "
@@ -345,7 +523,7 @@ std::wstring sanitizeTranslationText(const std::wstring &text) {
             break;
         }
     }
-    return applySalawatPunctuation(out);
+    return normalizeDisplayBrackets(applySalawatPunctuation(out), false);
 }
 
 bool loadRichEditLibrary() {
