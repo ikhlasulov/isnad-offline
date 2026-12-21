@@ -33,6 +33,8 @@ bool parseSectionInfo(const Json &item, SectionInfo &out) {
     out.arabicTitle = item.get("arabicTitle").asString();
     out.depth = item.get("depth").asInt();
     out.hadithCount = item.get("hadithCount").asInt();
+    out.firstHadith = item.get("firstHadith").asInt();
+    out.lastHadith = item.get("lastHadith").asInt();
     return out.book >= 1 && out.book <= HadithData::bookCount()
         && out.number >= 1 && !out.title.empty();
 }
@@ -46,6 +48,33 @@ std::vector<std::string> parseParagraphs(const Json &value) {
         if (!text.empty()) out.push_back(text);
     }
     return out;
+}
+
+bool parseSection(const Json &sectionJson, Section &section) {
+    if (!sectionJson.isObject()) return false;
+    section = Section{};
+    section.number = sectionJson.get("number").asInt();
+    section.title = sectionJson.get("title").asString();
+    section.arabicTitle = sectionJson.get("arabicTitle").asString();
+    section.depth = sectionJson.get("depth").asInt();
+    if (section.number < 1) return false;
+    const Json &hadiths = sectionJson.get("hadiths");
+    if (hadiths.isArray()) {
+        section.hadiths.reserve(hadiths.array().size());
+        for (const Json &hadithJson : hadiths.array()) {
+            if (!hadithJson.isObject()) continue;
+            Hadith hadith;
+            hadith.n = hadithJson.get("n").asInt();
+            hadith.title = hadithJson.get("title").asString();
+            hadith.arabicTitle = hadithJson.get("arabicTitle").asString();
+            hadith.description = hadithJson.get("description").asString();
+            hadith.arabic = parseParagraphs(hadithJson.get("arabic"));
+            hadith.russian = parseParagraphs(hadithJson.get("russian"));
+            if (hadith.n < 1) continue;
+            section.hadiths.push_back(std::move(hadith));
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -202,33 +231,61 @@ bool HadithData::parseBookJson(const std::string &json, Book &out,
     }
     out.sections.reserve(sections.array().size());
     for (const Json &sectionJson : sections.array()) {
-        if (!sectionJson.isObject()) continue;
         Section section;
-        section.number = sectionJson.get("number").asInt();
-        section.title = sectionJson.get("title").asString();
-        section.arabicTitle = sectionJson.get("arabicTitle").asString();
-        section.depth = sectionJson.get("depth").asInt();
-        const Json &hadiths = sectionJson.get("hadiths");
-        if (hadiths.isArray()) {
-            section.hadiths.reserve(hadiths.array().size());
-            for (const Json &hadithJson : hadiths.array()) {
-                if (!hadithJson.isObject()) continue;
-                Hadith hadith;
-                hadith.n = hadithJson.get("n").asInt();
-                hadith.title = hadithJson.get("title").asString();
-                hadith.arabicTitle = hadithJson.get("arabicTitle").asString();
-                hadith.description = hadithJson.get("description").asString();
-                hadith.arabic = parseParagraphs(hadithJson.get("arabic"));
-                hadith.russian = parseParagraphs(hadithJson.get("russian"));
-                if (hadith.n < 1) continue;
-                section.hadiths.push_back(std::move(hadith));
-            }
-        }
-        if (section.number < 1) continue;
+        if (!parseSection(sectionJson, section)) continue;
         out.sections.push_back(std::move(section));
     }
     if (out.number < 1 || out.number > bookCount() || out.sections.empty()) {
         if (error) *error = "book data is incomplete";
+        return false;
+    }
+    return true;
+}
+
+bool HadithData::parseSectionJson(const std::string &json, Section &out,
+                                  std::string *error) {
+    out = Section{};
+    std::string parseError;
+    Json root = Json::parse(json, &parseError);
+    if (!root.isObject()) {
+        if (error) *error = parseError.empty() ? "section JSON is not an object" : parseError;
+        return false;
+    }
+    if (!parseSection(root, out)) {
+        if (error) *error = "section data is incomplete";
+        return false;
+    }
+    return true;
+}
+
+bool HadithData::loadSection(int book, int number, Section &out,
+                             std::string *error) const {
+    if (book < 1 || book > bookCount()) {
+        if (error) *error = "book number out of range";
+        return false;
+    }
+    if (number < 1) {
+        if (error) *error = "section number out of range";
+        return false;
+    }
+    if (m_filesMode) {
+        Book full;
+        if (!loadBook(book, full, error)) return false;
+        for (Section &section : full.sections) {
+            if (section.number == number) {
+                out = std::move(section);
+                return true;
+            }
+        }
+        if (error) *error = "section not found";
+        return false;
+    }
+    const int resourceId = IDR_DATA_SECTION_BASE + book * 1000 + number;
+    std::string json;
+    if (!loadZlibResource(m_module, resourceId, json, error)) return false;
+    if (!parseSectionJson(json, out, error)) return false;
+    if (out.number != number) {
+        if (error) *error = "section number mismatch";
         return false;
     }
     return true;
@@ -239,20 +296,69 @@ bool HadithData::loadBook(int number, Book &out, std::string *error) const {
         if (error) *error = "book number out of range";
         return false;
     }
-    std::string json;
     if (m_filesMode) {
+        std::string json;
         wchar_t name[48];
         std::swprintf(name, sizeof(name) / sizeof(name[0]), L"\\books\\%03d.json", number);
         if (!readFileUtf8(m_dataDir + name, json)) {
             if (error) *error = "book file not found";
             return false;
         }
-    } else {
-        if (!loadZlibResource(m_module, IDR_DATA_BOOK_BASE + number, json, error)) {
+        return parseBookJson(json, out, error);
+    }
+    const BookInfo *info = bookInfo(number);
+    if (!info) {
+        if (error) *error = "book metadata not found";
+        return false;
+    }
+    out = Book{};
+    out.number = info->number;
+    out.id = info->id;
+    out.title = info->title;
+    out.arabicTitle = info->arabicTitle;
+    out.description = info->description;
+    out.sections.reserve(static_cast<size_t>(std::max(0, info->sectionCount)));
+    for (const SectionInfo &sectionInfo : m_sections) {
+        if (sectionInfo.book != number) continue;
+        Section section;
+        if (!loadSection(number, sectionInfo.number, section, error)) {
             return false;
         }
+        out.sections.push_back(std::move(section));
     }
-    return parseBookJson(json, out, error);
+    if (out.sections.empty()) {
+        if (error) *error = "book data is incomplete";
+        return false;
+    }
+    return true;
+}
+
+int HadithData::sectionForHadith(int book, int hadith) const {
+    if (book < 1 || book > bookCount() || hadith < 1) return 0;
+    bool hasRanges = false;
+    for (const SectionInfo &info : m_sections) {
+        if (info.book != book) continue;
+        if (info.firstHadith > 0) hasRanges = true;
+        if (info.hadithCount <= 0 || info.firstHadith <= 0
+            || info.lastHadith < info.firstHadith) {
+            continue;
+        }
+        if (hadith >= info.firstHadith && hadith <= info.lastHadith) {
+            return info.number;
+        }
+    }
+    if (hasRanges) return 0;
+    Book full;
+    if (!loadBook(book, full)) return 0;
+    for (size_t i = 0; i < full.sections.size(); ++i) {
+        const Section &section = full.sections[i];
+        if (section.hadiths.empty()) continue;
+        if (hadith >= section.hadiths.front().n
+            && hadith <= section.hadiths.back().n) {
+            return static_cast<int>(i) + 1;
+        }
+    }
+    return 0;
 }
 
 bool HadithData::loadSearchPackJson(int index, std::string &out,

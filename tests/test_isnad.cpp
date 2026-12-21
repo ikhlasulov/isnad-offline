@@ -288,6 +288,22 @@ void testData(const HadithData &data) {
             const Section &section = book.sections[s];
             CHECK(section.number == static_cast<int>(s) + 1);
             CHECK(!section.title.empty());
+            const SectionInfo *sectionInfo =
+                data.sectionInfo(number, section.number);
+            CHECK(sectionInfo != nullptr);
+            if (sectionInfo) {
+                CHECK(sectionInfo->hadithCount
+                      == static_cast<int>(section.hadiths.size()));
+                if (section.hadiths.empty()) {
+                    CHECK(sectionInfo->firstHadith == 0);
+                    CHECK(sectionInfo->lastHadith == 0);
+                } else {
+                    CHECK(sectionInfo->firstHadith
+                          == section.hadiths.front().n);
+                    CHECK(sectionInfo->lastHadith
+                          == section.hadiths.back().n);
+                }
+            }
             if (section.hadiths.empty()) sawEmptySection = true;
             for (const Hadith &hadith : section.hadiths) {
                 if (hadith.n != lastHadith + 1) ++problems;
@@ -330,6 +346,37 @@ void testData(const HadithData &data) {
     Book bukhari;
     CHECK(data.loadBook(1, bukhari));
     CHECK(bukhari.sections.size() == 211);
+
+    // Lazy per-section loading returns exactly the same data as the whole
+    // book, and the metadata ranges resolve hadith numbers to sections.
+    std::string error;
+    Section lazySection;
+    CHECK(data.loadSection(1, 2, lazySection, &error));
+    CHECK(lazySection.number == 2);
+    if (bukhari.sections.size() > 1) {
+        CHECK(lazySection.title == bukhari.sections[1].title);
+        CHECK(lazySection.arabicTitle == bukhari.sections[1].arabicTitle);
+        CHECK(lazySection.hadiths.size()
+              == bukhari.sections[1].hadiths.size());
+        if (!lazySection.hadiths.empty()
+            && !bukhari.sections[1].hadiths.empty()) {
+            CHECK(lazySection.hadiths.front().n
+                  == bukhari.sections[1].hadiths.front().n);
+            CHECK(lazySection.hadiths.front().russian
+                  == bukhari.sections[1].hadiths.front().russian);
+        }
+    }
+    CHECK(data.sectionForHadith(1, 1) == 1);
+    CHECK(data.sectionForHadith(1, 4) == 2);
+    CHECK(data.sectionForHadith(1, 3866) == 211);
+    CHECK(data.sectionForHadith(0, 1) == 0);
+    CHECK(data.sectionForHadith(10, 1) == 0);
+    Section missingSection;
+    CHECK(!data.loadSection(1, 0, missingSection, &error));
+    CHECK(!data.loadSection(1, 9999, missingSection, &error));
+    CHECK(!data.loadSection(0, 1, missingSection, &error));
+    CHECK(!data.loadSection(10, 1, missingSection, &error));
+    CHECK(!error.empty());
     bool sawFirst = false;
     for (const Section &section : bukhari.sections) {
         if (section.hadiths.empty()) continue;
@@ -359,7 +406,6 @@ void testData(const HadithData &data) {
     }
 
     Book bad;
-    std::string error;
     CHECK(!data.loadBook(0, bad, &error));
     CHECK(!data.loadBook(10, bad, &error));
     CHECK(!error.empty());

@@ -44,6 +44,10 @@ works without a network connection and does not collect any data.
 - **9 collections / 15,753 hadiths / 864 sections** embedded as
   zlib-compressed `RCDATA` resources; no external data files or network
   access.
+- **Lazy loading**: only collection and section metadata is read at startup;
+  the text of a section is decompressed on demand and only the current
+  section is kept in memory, so the application opens quickly and uses far
+  less memory than loading a whole collection.
 - **Reading layers**: Arabic and Russian can be enabled independently in any
   combination; at least one layer always stays on. Arabic size 18–40 pt,
   Russian size 9–16 pt.
@@ -170,7 +174,7 @@ make test
 ./test-wine.sh
 ```
 
-Expected result: `44436 passed, 0 failed`. `./test-wine.sh` also launches the
+Expected result: `47909 passed, 0 failed`. `./test-wine.sh` also launches the
 application in Wine/Xvfb and writes `tests/out/app.png` and
 `tests/out/search.png`.
 

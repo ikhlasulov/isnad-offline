@@ -26,6 +26,8 @@ struct SectionInfo {
     std::string arabicTitle;
     int depth = 0;
     int hadithCount = 0;
+    int firstHadith = 0;
+    int lastHadith = 0;
 };
 
 struct Hadith {
@@ -68,6 +70,10 @@ public:
     bool loadMetaFromJson(const std::string &json, std::string *error = nullptr);
 
     bool loadBook(int number, Book &out, std::string *error = nullptr) const;
+    // Load only one section of a collection on demand.
+    bool loadSection(int book, int number, Section &out,
+                     std::string *error = nullptr) const;
+    int sectionForHadith(int book, int hadith) const;
     bool loadSearchPackJson(int index, std::string &out,
                             std::string *error = nullptr) const;
 
@@ -78,6 +84,8 @@ public:
 
     static bool parseBookJson(const std::string &json, Book &out,
                               std::string *error = nullptr);
+    static bool parseSectionJson(const std::string &json, Section &out,
+                                 std::string *error = nullptr);
     static int bookCount() { return 9; }
     static int searchPackCount() { return 2; }
 

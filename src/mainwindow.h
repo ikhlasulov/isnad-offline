@@ -97,8 +97,8 @@ private:
     RenderOptions renderOptions() const;
     std::wstring bookTitle(int book) const;
     const Section *currentSection() const;
-    int findSectionForHadith(const Book &book, int hadith) const;
-    int firstNonEmptySection(const Book &book) const;
+    int findSectionForHadith(int book, int hadith) const;
+    int firstNonEmptySection() const;
     void saveSettings();
     void saveWindowState();
 
@@ -171,7 +171,8 @@ private:
     int m_minTrackWidth = 720;
     int m_minTrackHeight = 560;
 
-    Book m_currentBook;
+    Section m_currentSection;
+    std::vector<const SectionInfo *> m_bookSections;
     RenderDocument m_document;
     bool m_hasBook = false;
     int m_currentBookNumber = 0;

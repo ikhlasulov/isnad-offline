@@ -126,20 +126,6 @@ std::wstring hadithWord(int count) {
     return L"хадисов";
 }
 
-std::wstring sectionWord(int count) {
-    const int mod100 = count % 100;
-    const int mod10 = count % 10;
-    if (mod100 >= 11 && mod100 <= 14) return L"разделов";
-    if (mod10 == 1) return L"раздел";
-    if (mod10 >= 2 && mod10 <= 4) return L"раздела";
-    return L"разделов";
-}
-
-std::wstring bookShortTitle(const BookInfo *info) {
-    if (!info) return {};
-    return wide(info->title);
-}
-
 // Posts a BN_CLICKED notification for refData when Enter is pressed in a
 // single-line edit control.
 LRESULT CALLBACK enterSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
@@ -1078,9 +1064,10 @@ void MainWindow::populateSectionList() {
     ListView_DeleteAllItems(m_sectionList);
     m_visibleSections.clear();
     if (m_hasBook) {
-        for (size_t i = 0; i < m_currentBook.sections.size(); ++i) {
-            const Section &section = m_currentBook.sections[i];
-            const int number = static_cast<int>(i) + 1;
+        for (const SectionInfo *info : m_bookSections) {
+            if (!info) continue;
+            const SectionInfo &section = *info;
+            const int number = section.number;
             std::wstring title = wide(section.title);
             if (!m_sectionFilter.empty()) {
                 std::wstring haystack =
@@ -1102,7 +1089,7 @@ void MainWindow::populateSectionList() {
             const int row = static_cast<int>(m_visibleSections.size());
             std::vector<std::wstring> values = {
                 std::to_wstring(number), title,
-                std::to_wstring(section.hadiths.size()),
+                std::to_wstring(section.hadithCount),
             };
             addListRow(m_sectionList, row, values);
             LVITEMW item{};
@@ -1117,7 +1104,7 @@ void MainWindow::populateSectionList() {
                    L"Показано: " + std::to_wstring(m_visibleSections.size())
                        + L" из "
                        + std::to_wstring(m_hasBook
-                                             ? m_currentBook.sections.size()
+                                             ? m_bookSections.size()
                                              : 0));
     m_suppressListEvents = previous;
 }
@@ -1147,12 +1134,11 @@ int MainWindow::sectionNumberForRow(int row) const {
 }
 
 const Section *MainWindow::currentSection() const {
-    if (!m_hasBook || m_currentSectionNumber < 1
-        || m_currentSectionNumber > static_cast<int>(m_currentBook.sections.size())) {
+    if (!m_hasSection || m_currentSectionNumber < 1
+        || m_currentSection.number != m_currentSectionNumber) {
         return nullptr;
     }
-    return &m_currentBook.sections[
-        static_cast<size_t>(m_currentSectionNumber - 1)];
+    return &m_currentSection;
 }
 
 void MainWindow::updateSectionHeader() {
@@ -1171,7 +1157,7 @@ void MainWindow::updateSectionHeader() {
         meta += wide(info->title);
     }
     const int total = info ? info->hadithCount : 0;
-    const int sectionTotal = static_cast<int>(m_currentBook.sections.size());
+    const int sectionTotal = static_cast<int>(m_bookSections.size());
     meta += L" · раздел " + std::to_wstring(m_currentSectionNumber) + L" из "
         + std::to_wstring(sectionTotal);
     if (section->hadiths.empty()) {
@@ -1188,7 +1174,7 @@ void MainWindow::updateSectionHeader() {
 
 void MainWindow::updateSectionNavButtons() {
     const int total = m_hasBook
-        ? static_cast<int>(m_currentBook.sections.size())
+        ? static_cast<int>(m_bookSections.size())
         : 0;
     if (m_btnPrevSection) {
         if (m_currentSectionNumber > 1) {
@@ -1335,46 +1321,39 @@ bool MainWindow::ensureBookLoaded(int book) {
     if (!m_data) return false;
     if (m_hasBook && m_currentBookNumber == book) return true;
     book = std::clamp(book, 1, HadithData::bookCount());
-    Book fresh;
-    std::string error;
-    if (!m_data->loadBook(book, fresh, &error)) {
-        const std::wstring message =
-            L"Не удалось загрузить сборник " + std::to_wstring(book) + L".\n"
-            + (error.empty() ? std::wstring() : wide(error));
-        MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
-                    MB_OK | MB_ICONERROR);
-        return false;
-    }
-    m_currentBook = std::move(fresh);
+    if (!m_data->bookInfo(book)) return false;
     m_currentBookNumber = book;
     m_hasBook = true;
+    m_hasSection = false;
+    m_currentSection = Section{};
+    m_currentSectionNumber = 0;
+    m_bookSections.clear();
+    for (const SectionInfo &info : m_data->sections()) {
+        if (info.book == book) m_bookSections.push_back(&info);
+    }
+    std::sort(m_bookSections.begin(), m_bookSections.end(),
+              [](const SectionInfo *a, const SectionInfo *b) {
+                  return a->number < b->number;
+              });
     populateSectionList();
     if (m_bookCombo) {
         SendMessageW(m_bookCombo, CB_SETCURSEL,
                      static_cast<WPARAM>(book - 1), 0);
     }
-    return true;
+    return !m_bookSections.empty();
 }
 
-int MainWindow::findSectionForHadith(const Book &book, int hadith) const {
-    for (size_t i = 0; i < book.sections.size(); ++i) {
-        const Section &section = book.sections[i];
-        if (section.hadiths.empty()) continue;
-        if (hadith >= section.hadiths.front().n
-            && hadith <= section.hadiths.back().n) {
+int MainWindow::findSectionForHadith(int book, int hadith) const {
+    return m_data ? m_data->sectionForHadith(book, hadith) : 0;
+}
+
+int MainWindow::firstNonEmptySection() const {
+    for (size_t i = 0; i < m_bookSections.size(); ++i) {
+        if (m_bookSections[i] && m_bookSections[i]->hadithCount > 0) {
             return static_cast<int>(i) + 1;
         }
     }
-    return 0;
-}
-
-int MainWindow::firstNonEmptySection(const Book &book) const {
-    for (size_t i = 0; i < book.sections.size(); ++i) {
-        if (!book.sections[i].hadiths.empty()) {
-            return static_cast<int>(i) + 1;
-        }
-    }
-    return book.sections.empty() ? 0 : 1;
+    return m_bookSections.empty() ? 0 : 1;
 }
 
 std::wstring MainWindow::bookTitle(int book) const {
@@ -1390,13 +1369,26 @@ std::wstring MainWindow::bookTitle(int book) const {
 void MainWindow::openSection(int sectionNumber, int targetHadith,
                              const std::wstring &queryText,
                              bool highlightBlock) {
-    if (!m_hasBook) return;
-    const int totalSections =
-        static_cast<int>(m_currentBook.sections.size());
+    if (!m_hasBook || !m_data) return;
+    const int totalSections = static_cast<int>(m_bookSections.size());
     if (totalSections <= 0) return;
     sectionNumber = std::clamp(sectionNumber, 1, totalSections);
-    const Section &section =
-        m_currentBook.sections[static_cast<size_t>(sectionNumber - 1)];
+    const SectionInfo *sectionInfo = m_bookSections[static_cast<size_t>(sectionNumber - 1)];
+    if (!sectionInfo) return;
+    Section fresh;
+    std::string loadError;
+    if (!m_data->loadSection(m_currentBookNumber, sectionInfo->number, fresh,
+                             &loadError)) {
+        const std::wstring message =
+            L"Не удалось загрузить раздел "
+            + std::to_wstring(sectionInfo->number) + L".\n"
+            + (loadError.empty() ? std::wstring() : wide(loadError));
+        MessageBoxW(m_hwnd, message.c_str(), kWindowTitle,
+                    MB_OK | MB_ICONERROR);
+        return;
+    }
+    m_currentSection = std::move(fresh);
+    const Section &section = m_currentSection;
 
     int hadith = 0;
     if (!section.hadiths.empty()) {
@@ -1473,9 +1465,9 @@ void MainWindow::openHadith(int book, int hadith,
     const BookInfo *info = m_data->bookInfo(book);
     const int maxHadith = info && info->hadithCount > 0 ? info->hadithCount : 1;
     hadith = std::clamp(hadith, 1, maxHadith);
-    int section = findSectionForHadith(m_currentBook, hadith);
+    int section = findSectionForHadith(book, hadith);
     if (section <= 0) {
-        section = firstNonEmptySection(m_currentBook);
+        section = firstNonEmptySection();
     }
     if (section <= 0) return;
     openSection(section, hadith, queryText, highlightBlock);
@@ -1489,7 +1481,7 @@ void MainWindow::openBook(int book, int targetHadith,
 
 int MainWindow::adjacentSection(int delta) const {
     if (!m_hasBook) return 0;
-    const int total = static_cast<int>(m_currentBook.sections.size());
+    const int total = static_cast<int>(m_bookSections.size());
     if (total <= 0) return 0;
     return std::clamp(m_currentSectionNumber + delta, 1, total);
 }
@@ -1498,10 +1490,11 @@ void MainWindow::navigateSection(int delta) {
     if (!m_hasBook) return;
     const int target = adjacentSection(delta);
     if (target <= 0 || target == m_currentSectionNumber) return;
-    const Section &section =
-        m_currentBook.sections[static_cast<size_t>(target - 1)];
-    const int hadith =
-        section.hadiths.empty() ? 0 : section.hadiths.front().n;
+    int hadith = 0;
+    const size_t index = static_cast<size_t>(target - 1);
+    if (index < m_bookSections.size() && m_bookSections[index]) {
+        hadith = m_bookSections[index]->firstHadith;
+    }
     openSection(target, hadith, L"", false);
 }
 
