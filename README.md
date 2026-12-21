@@ -1,0 +1,236 @@
+<p align="center">
+  <img src="README/logo.png" alt="Иснад — Хадисы" width="160"/>
+</p>
+
+<h1 align="center">Иснад — Хадисы</h1>
+
+<p align="center">
+  Offline reader of hadith collections for Windows XP SP3 and later.<br>
+  Native Win32 / Common Controls v6 · C++17 · 32-bit · static build.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"/></a>
+  <a href="https://www.windows.com/"><img src="https://img.shields.io/badge/Windows-XP%2B-0078D6?logo=windows&amp;logoColor=white" alt="Windows XP+"/></a>
+  <a href="https://en.cppreference.com/w/cpp/17"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?logo=c%2B%2B&amp;logoColor=white" alt="C++17"/></a>
+  <a href="https://learn.microsoft.com/windows/win32/api/_winmsg/"><img src="https://img.shields.io/badge/UI-Win32%20%2F%20Common%20Controls-6E6E6E" alt="Win32"/></a>
+  <a href="https://github.com/ikhlasulov/isnad-offline/releases"><img src="https://img.shields.io/github/v/release/ikhlasulov/isnad-offline?label=release" alt="Latest release"/></a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.ru.md">Русский</a>
+</p>
+
+## Overview
+
+**Иснад — Хадисы** is a free, native Windows application for reading hadith
+collections offline. Nine collections — 15,753 hadiths in 864 sections — are
+embedded in the executable in Arabic and Russian: Аль-Арба‘уна ан-Нававиййа,
+Рийад ас-салихин, Сахих аль-Бухари, Сахих Муслим, Сунан Аби Дауд, Сунан
+ат-Тирмизи, Сунан ан-Насаи, Сунан Ибн Маджах and Сильсиля аль-ахадис
+ас-сахиха. The data comes from <https://isnad.link/>.
+
+The interface uses only standard system controls of the Windows XP–11 era and
+follows the system theme, colours and fonts. Arabic text is rendered with the
+system `Tahoma` font; no custom or embedded fonts are used. The application
+works without a network connection and does not collect any data.
+
+<p align="center">
+  <img src="README/main.png" alt="Иснад — Хадисы — reading view" width="900"/>
+</p>
+
+## Features
+
+- **9 collections / 15,753 hadiths / 864 sections** embedded as
+  zlib-compressed `RCDATA` resources; no external data files or network
+  access.
+- **Reading layers**: Arabic and Russian can be enabled independently in any
+  combination; at least one layer always stays on. Arabic size 18–40 pt,
+  Russian size 9–16 pt.
+- **Section hierarchy**: sections are shown in canonical reading order with
+  nested chapters, including empty sections (marked as having no hadiths), and
+  the hadith title is shown in Arabic and Russian.
+- **Arabic layout**: the reader wraps Arabic lines itself and keeps uniform
+  line spacing on resize.
+- **Quranic signs and salawat**: unsupported signs are replaced with readable
+  equivalents; the salawat sign is shown as «мир ему и благословение Аллаха»
+  in Russian and «صلى الله عليه وسلم» in Arabic.
+- **Navigation sidebar**: book selector, section filter by number or name
+  with a live count, quick hadith jump, previous/next section buttons and
+  example search queries — all built from standard system controls.
+- **Search** across Russian, Arabic or both languages and across all books:
+  case-insensitive Russian search with `ё` = `е`; Arabic search ignores
+  diacritics, tatweel, alef/yeh/teh-marbuta variants and Arabic-Indic digits.
+  Multiple words are combined with AND in any order. Snippets show the match
+  in `«…»`; opening a result goes to the hadith in the reader and highlights
+  the query words using system highlight colours.
+- **Go to hadith** (`Ctrl+G`) with book list and hadith range validation.
+- **Settings** and the last reading position are saved atomically to
+  `%APPDATA%\Isnad\settings.json`. The environment variable
+  `ISNAD_OFFLINE_DATA_DIR` overrides the directory for portable or test runs.
+- **About collections** dialog with descriptions of all nine books.
+- **Native interface**: menu, text buttons, `SysTabControl32`,
+  `SysListView32`, status bar and resource dialogs. System colours, system
+  font and system theme are used; there is no custom drawing, owner-draw
+  controls or HTML/WebView engine.
+- **Privacy**: no telemetry, no account and no network access.
+
+## Screenshots
+
+| Reading | Search |
+|---|---|
+| ![Reading](README/main.png) | ![Search](README/search.png) |
+
+## Installation
+
+### Installer
+
+Download `Isnad-1.0.0-setup.exe` from
+[Releases](https://github.com/ikhlasulov/isnad-offline/releases) and run it.
+The standard wizard installs the application for all users:
+
+- on 64-bit Windows — to `C:\Program Files (x86)\Isnad`;
+- on 32-bit Windows — to `C:\Program Files\Isnad`.
+
+A Start Menu shortcut is created; a desktop shortcut is optional. The
+installation folder contains `Isnad.exe` and the standard uninstaller
+(`unins000.exe` / `unins000.dat`). The application can be removed later from
+«Add or Remove Programs» / «Programs and Features».
+
+### Portable archive
+
+Download `Isnad-1.0.0-win32.zip` from
+[Releases](https://github.com/ikhlasulov/isnad-offline/releases), extract it to
+any folder and run `Isnad.exe`:
+
+```text
+Isnad-1.0.0-win32\
+  Isnad.exe
+  LICENSE
+  THIRD_PARTY.md
+```
+
+The executable is statically linked with the MinGW runtime and needs no
+additional runtime libraries on Windows XP or later (32-bit and 64-bit
+Windows).
+
+Settings are stored in `%APPDATA%\Isnad`. Override the folder with the
+`ISNAD_OFFLINE_DATA_DIR` environment variable.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `Ctrl+G` | Go to hadith |
+| `Ctrl+F` | Show the Search tab and focus the query field |
+| `F1` | About the program |
+| `Tab` / `Shift+Tab` | Move focus between controls |
+| `Enter` | In the query field: start search; in the section filter or quick-jump fields: open the first match / entered hadith; in the results list: open the selected result |
+| Double-click | Open a search result or a section |
+
+## Building from source
+
+Requirements: MinGW-w64 (`i686-w64-mingw32-g++`, `i686-w64-mingw32-gcc`,
+`i686-w64-mingw32-windres`), GNU Make, Python 3 for the data tools, and
+optionally Wine with `xvfb-run` and `xdotool` for the GUI smoke test.
+
+```bash
+git clone https://github.com/ikhlasulov/isnad-offline.git
+cd isnad-offline
+
+# Data tools are only needed when regenerating the embedded resources.
+python3 tools/fetch_data.py
+python3 tools/build_data.py
+python3 tools/pack_data.py
+
+./build.sh
+```
+
+`build.sh` produces:
+
+```text
+dist/Isnad.exe          — 32-bit GUI application
+build/test_isnad.exe    — core test runner
+```
+
+The installer is built with Inno Setup 5.5.9 Unicode (Windows XP+ compatible)
+from `installer/Isnad.iss`:
+
+```text
+ISCC.exe installer\Isnad.iss
+```
+
+It produces `dist/Isnad-1.0.0-setup.exe`.
+
+## Testing
+
+```bash
+make test
+(cd build && wine test_isnad.exe)
+./test-wine.sh
+```
+
+Expected result: `44412 passed, 0 failed`. `./test-wine.sh` also launches the
+application in Wine/Xvfb and writes `tests/out/app.png` and
+`tests/out/search.png`.
+
+## Data
+
+- `%APPDATA%\Isnad\settings.json` — reading layers, font sizes, the last
+  reading position and the active tab.
+- `ISNAD_OFFLINE_DATA_DIR` — optional override for portable or test runs.
+- Files are written atomically: a temporary file, `FlushFileBuffers`, then
+  `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+
+The texts are embedded in the executable; the application never modifies them
+and never reads another application's settings.
+
+## Project structure
+
+```text
+src/
+  main.cpp           entry point, single-instance mutex, RichEdit loading
+  mainwindow.*       Win32 main window, reader, navigation and search UI
+  dialogs.*          resource dialogs
+  render.*           document construction, Arabic wrapping and sanitizer
+  hadith.*           embedded book/section/hadith loading
+  search.*           Russian and Arabic search index and query matching
+  settings.*         settings.json
+  json.*             minimal JSON parser/serializer
+  util.*             UTF-8/UTF-16, paths, atomic file writing
+  app.rc, app.manifest, resource.h
+  third_party/miniz/ zlib-compatible decompressor
+data/                normalized books, sections and reports
+build/gen/           generated resource ids and compressed resources
+tests/               test_isnad.cpp, test-wine.sh
+installer/           Inno Setup script for the Windows installer
+README/              logo and interface screenshots
+tools/               downloader, data builder, resource packer
+```
+
+## Credits
+
+- **Hadith texts and translations**: [isnad.link](https://isnad.link/) — nine
+  collections with Arabic originals and Russian translations. The texts belong
+  to their respective authors and publishers.
+- **Compression**: [miniz](https://github.com/richgel999/miniz) 3.0.2
+  (MIT).
+- **Application icon**: original artwork supplied for the project.
+- **Interface**: Windows system controls, system fonts and the system theme.
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for details.
+
+## License
+
+Copyright (C) 2026 Ikhlasulov.
+
+Иснад — Хадисы is free software: you can redistribute it and/or modify it
+under the terms of the **GNU General Public License, version 3 or later**.
+See [LICENSE](LICENSE) for the full text. Third-party components are described
+in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Author
+
+**Ikhlasulov** — [github.com/ikhlasulov](https://github.com/ikhlasulov)
+
+Bug reports and contributions are welcome.

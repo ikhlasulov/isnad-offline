@@ -1,0 +1,576 @@
+#include "render.h"
+
+#include "search.h"
+#include "util.h"
+
+#include <richedit.h>
+
+#include <algorithm>
+#include <cwchar>
+
+#ifndef EM_SETUNDOLIMIT
+#define EM_SETUNDOLIMIT (WM_USER + 82)
+#endif
+
+namespace {
+
+HMODULE g_richEditModule = nullptr;
+const wchar_t *g_richEditClass = nullptr;
+
+void appendText(RenderDocument &doc, const std::wstring &text, RunKind kind) {
+    if (text.empty()) return;
+    const int start = static_cast<int>(doc.text.size());
+    doc.text += text;
+    const int end = static_cast<int>(doc.text.size());
+    if (!doc.runs.empty() && doc.runs.back().kind == kind
+        && doc.runs.back().end == start) {
+        doc.runs.back().end = end;
+        return;
+    }
+    FormatRun run;
+    run.start = start;
+    run.end = end;
+    run.kind = kind;
+    doc.runs.push_back(run);
+}
+
+void appendBreak(RenderDocument &doc) {
+    doc.text.push_back(L'\r');
+}
+
+void appendParagraph(RenderDocument &doc, const std::wstring &text,
+                     RunKind runKind, ParagraphKind paragraphKind) {
+    const int start = static_cast<int>(doc.text.size());
+    appendText(doc, text, runKind);
+    appendBreak(doc);
+    ParagraphRange paragraph;
+    paragraph.start = start;
+    paragraph.end = static_cast<int>(doc.text.size());
+    paragraph.kind = paragraphKind;
+    doc.paragraphs.push_back(paragraph);
+}
+
+void appendTranslationParagraph(RenderDocument &doc, const std::wstring &text) {
+    const int start = static_cast<int>(doc.text.size());
+    appendText(doc, text, RunKind::Translation);
+    appendBreak(doc);
+    ParagraphRange paragraph;
+    paragraph.start = start;
+    paragraph.end = static_cast<int>(doc.text.size());
+    paragraph.kind = ParagraphKind::Translation;
+    doc.paragraphs.push_back(paragraph);
+}
+
+CHARFORMAT2W makeCharFormat(const RenderOptions &options, RunKind kind) {
+    CHARFORMAT2W cf{};
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_COLOR
+        | CFM_BACKCOLOR;
+    cf.dwEffects = 0;
+    cf.crBackColor = GetSysColor(COLOR_WINDOW);
+    cf.crTextColor = GetSysColor(COLOR_WINDOWTEXT);
+    const std::wstring systemFace =
+        options.systemFace.empty() ? std::wstring(L"Segoe UI")
+                                   : options.systemFace;
+    std::wstring face = systemFace;
+    int size = options.translationSize;
+    switch (kind) {
+    case RunKind::Title:
+        cf.dwEffects = CFE_BOLD;
+        break;
+    case RunKind::TitleArabic:
+        cf.dwEffects = CFE_BOLD;
+        face = options.arabicFace.empty() ? std::wstring(L"Tahoma")
+                                          : options.arabicFace;
+        size = options.arabicSize;
+        break;
+    case RunKind::Arabic:
+        face = options.arabicFace.empty() ? std::wstring(L"Tahoma")
+                                          : options.arabicFace;
+        size = options.arabicSize;
+        break;
+    case RunKind::Translation:
+        break;
+    }
+    cf.yHeight = static_cast<LONG>(std::clamp(size, 6, 72) * 20);
+    wcsncpy(cf.szFaceName, face.c_str(), LF_FACESIZE - 1);
+    cf.szFaceName[LF_FACESIZE - 1] = L'\0';
+    return cf;
+}
+
+bool runMatchesBase(RunKind kind) {
+    return kind == RunKind::Translation;
+}
+
+PARAFORMAT2 makeParagraphFormat(ParagraphKind kind, bool lastInHadith,
+                                int arabicSize) {
+    PARAFORMAT2 pf{};
+    pf.cbSize = sizeof(pf);
+    pf.dwMask = PFM_ALIGNMENT | PFM_STARTINDENT | PFM_RIGHTINDENT
+        | PFM_SPACEBEFORE | PFM_SPACEAFTER;
+    pf.wAlignment = PFA_LEFT;
+    pf.dxStartIndent = 0;
+    pf.dxRightIndent = 0;
+    pf.dySpaceBefore = 0;
+    pf.dySpaceAfter = 0;
+    switch (kind) {
+    case ParagraphKind::Title:
+        pf.dySpaceBefore = 180;
+        pf.dySpaceAfter = 80;
+        break;
+    case ParagraphKind::TitleArabic:
+        pf.wAlignment = PFA_RIGHT;
+        pf.dxRightIndent = 180;
+        pf.dySpaceBefore = 100;
+        pf.dySpaceAfter = 160;
+        break;
+    case ParagraphKind::Arabic:
+        pf.wAlignment = PFA_RIGHT;
+        pf.dxRightIndent = 180;
+        pf.dySpaceAfter = 200;
+        break;
+    case ParagraphKind::ArabicWrap:
+        pf.wAlignment = PFA_RIGHT;
+        pf.dxRightIndent = 180;
+        pf.dySpaceAfter = std::max<LONG>(80, arabicSize * 5);
+        break;
+    case ParagraphKind::Translation:
+        pf.dxStartIndent = 220;
+        pf.dxRightIndent = 100;
+        pf.dySpaceAfter = 120;
+        break;
+    }
+    if (lastInHadith) {
+        pf.dySpaceAfter = std::max(pf.dySpaceAfter, 260L);
+    }
+    return pf;
+}
+
+bool sameParagraphFormat(const PARAFORMAT2 &a, const PARAFORMAT2 &b) {
+    return a.wAlignment == b.wAlignment && a.dxStartIndent == b.dxStartIndent
+        && a.dxRightIndent == b.dxRightIndent
+        && a.dySpaceBefore == b.dySpaceBefore
+        && a.dySpaceAfter == b.dySpaceAfter;
+}
+
+void selectRange(HWND edit, int start, int end) {
+    CHARRANGE range{start, end};
+    SendMessageW(edit, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
+}
+
+void enableRichEditBackground(HWND edit) {
+    SendMessageW(edit, EM_SETBKGNDCOLOR, 0, GetSysColor(COLOR_WINDOW));
+}
+
+}  // namespace
+
+std::wstring sanitizeArabicText(const std::wstring &text) {
+    std::wstring out;
+    out.reserve(text.size() + 32);
+    for (wchar_t ch : text) {
+        switch (ch) {
+        case 0x06D6: out += L"\u0635\u0644\u0649"; break;
+        case 0x06D7: out += L"\u0642\u0644\u0649"; break;
+        case 0x06D8: out += L"\u0644\u0627\u0632\u0645"; break;
+        case 0x06D9: out += L"\u0644\u0627"; break;
+        case 0x06DA: out += L"\u062C"; break;
+        case 0x06DB: out += L"\u2026"; break;
+        case 0x06DC: out += L"\u0633"; break;
+        case 0x06E9: out += L"\u0633\u062C\u062F\u0629"; break;
+        case 0xFD3F: out += L"("; break;
+        case 0xFD3E: out += L")"; break;
+        case 0xFDFA:
+            out += L"\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 "
+                   L"\u0639\u0644\u064A\u0647 \u0648\u0633\u0644\u0645";
+            break;
+        case 0xFDFB:
+            out += L"\u062C\u0644 \u062C\u0644\u0627\u0644\u0647";
+            break;
+        case 0x00A0: out.push_back(L' '); break;
+        default:
+            if ((ch >= 0x06D6 && ch <= 0x06ED)
+                || ch == 0x200B || ch == 0x200C || ch == 0x200D
+                || ch == 0x200E || ch == 0x200F || ch == 0xFEFF
+                || ch == 0x202A || ch == 0x202B || ch == 0x202C
+                || ch == 0x00AD) {
+                break;
+            }
+            out.push_back(ch);
+            break;
+        }
+    }
+    return out;
+}
+
+std::wstring sanitizeTranslationText(const std::wstring &text) {
+    std::wstring out;
+    out.reserve(text.size() + 32);
+    for (wchar_t ch : text) {
+        switch (ch) {
+        case 0xFD3F: out += L"("; break;
+        case 0xFD3E: out += L")"; break;
+        case 0xFDFA:
+            out += L"\u043C\u0438\u0440 \u0435\u043C\u0443 \u0438 "
+                   L"\u0431\u043B\u0430\u0433\u043E\u0441\u043B\u043E"
+                   L"\u0432\u0435\u043D\u0438\u0435 \u0410\u043B\u043B"
+                   L"\u0430\u0445\u0430";
+            break;
+        case 0xFDFB:
+            out += L"\u0432\u0435\u043B\u0438\u043A \u0415\u0433\u043E "
+                   L"\u0432\u0435\u043B\u0438\u0447\u0438\u0435";
+            break;
+        case 0x00A0: out.push_back(L' '); break;
+        default:
+            if ((ch >= 0x06D6 && ch <= 0x06ED)
+                || ch == 0x200B || ch == 0x200C || ch == 0x200D
+                || ch == 0x200E || ch == 0x200F || ch == 0xFEFF
+                || ch == 0x202A || ch == 0x202B || ch == 0x202C
+                || ch == 0x00AD) {
+                break;
+            }
+            out.push_back(ch);
+            break;
+        }
+    }
+    return out;
+}
+
+bool loadRichEditLibrary() {
+    if (g_richEditModule && g_richEditClass) return true;
+    g_richEditModule = LoadLibraryW(L"Msftedit.dll");
+    if (g_richEditModule) {
+        g_richEditClass = L"RICHEDIT50W";
+        return true;
+    }
+    g_richEditModule = LoadLibraryW(L"Riched20.dll");
+    if (g_richEditModule) {
+        g_richEditClass = L"RICHEDIT20W";
+        return true;
+    }
+    return false;
+}
+
+const wchar_t *richEditClassName() {
+    return g_richEditClass ? g_richEditClass : L"RichEdit20W";
+}
+
+const HadithRange *RenderDocument::rangeForHadith(int number) const {
+    for (const HadithRange &range : hadiths) {
+        if (range.number == number) return &range;
+    }
+    return nullptr;
+}
+
+int RenderDocument::hadithAtPosition(int position) const {
+    if (hadiths.empty()) return 0;
+    for (const HadithRange &range : hadiths) {
+        if (position >= range.start && position < range.end) {
+            return range.number;
+        }
+    }
+    if (position >= hadiths.back().end) return hadiths.back().number;
+    return hadiths.front().number;
+}
+
+void appendArabicText(RenderDocument &doc, const std::wstring &text,
+                      const RenderOptions &options) {
+    if (options.wrapWidth <= 0 || text.empty()) {
+        appendParagraph(doc, text, RunKind::Arabic, ParagraphKind::Arabic);
+        return;
+    }
+    std::vector<std::wstring> words;
+    std::wstring word;
+    for (wchar_t ch : text) {
+        if (ch == L' ') {
+            if (!word.empty()) {
+                words.push_back(word);
+                word.clear();
+            }
+        } else {
+            word.push_back(ch);
+        }
+    }
+    if (!word.empty()) words.push_back(word);
+    if (words.empty()) {
+        appendParagraph(doc, L"", RunKind::Arabic, ParagraphKind::Arabic);
+        return;
+    }
+    HDC dc = CreateCompatibleDC(nullptr);
+    const int dpiY = dc ? GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    const int dpiX = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    const std::wstring face = options.arabicFace.empty()
+        ? std::wstring(L"Tahoma") : options.arabicFace;
+    HFONT font = CreateFontW(
+        -std::max(6, MulDiv(options.arabicSize, dpiY > 0 ? dpiY : 96, 72)),
+        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, face.c_str());
+    HGDIOBJ oldFont = dc && font ? SelectObject(dc, font) : nullptr;
+    auto measure = [&](const std::wstring &value) -> int {
+        if (!dc) return static_cast<int>(value.size()) * 12;
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()),
+                              &sz);
+        return sz.cx;
+    };
+    const int spaceWidth = measure(L" ");
+    const int maxWidth = std::max(
+        120, options.wrapWidth
+                 - MulDiv(180, dpiX > 0 ? dpiX : 96, 1440) - 28);
+    std::vector<std::wstring> lines;
+    std::wstring line;
+    int lineWidth = 0;
+    for (const std::wstring &w : words) {
+        const int ww = measure(w);
+        if (line.empty()) {
+            line = w;
+            lineWidth = ww;
+        } else if (lineWidth + spaceWidth + ww <= maxWidth) {
+            line += L' ';
+            line += w;
+            lineWidth += spaceWidth + ww;
+        } else {
+            lines.push_back(line);
+            line = w;
+            lineWidth = ww;
+        }
+    }
+    if (!line.empty()) lines.push_back(line);
+    if (dc) {
+        if (oldFont) SelectObject(dc, oldFont);
+        DeleteDC(dc);
+    }
+    if (font) DeleteObject(font);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const int start = static_cast<int>(doc.text.size());
+        appendText(doc, lines[i], RunKind::Arabic);
+        appendBreak(doc);
+        ParagraphRange paragraph;
+        paragraph.start = start;
+        paragraph.end = static_cast<int>(doc.text.size());
+        paragraph.kind = (i + 1 < lines.size()) ? ParagraphKind::ArabicWrap
+                                                : ParagraphKind::Arabic;
+        doc.paragraphs.push_back(paragraph);
+    }
+}
+
+RenderDocument buildRenderDocument(const Section &section,
+                                   const RenderOptions &options) {
+    RenderDocument doc;
+    const bool showArabic = options.showArabic;
+    const bool showTranslation = options.showTranslation;
+
+    for (const Hadith &hadith : section.hadiths) {
+        const int hadithStart = static_cast<int>(doc.text.size());
+
+        const std::wstring cleanTitle =
+            sanitizeTranslationText(wide(hadith.title));
+        std::wstring header = L"Хадис " + std::to_wstring(hadith.n);
+        if (!cleanTitle.empty()) {
+            header += L" — " + cleanTitle;
+        }
+        appendParagraph(doc, header, RunKind::Title, ParagraphKind::Title);
+
+        if (showArabic) {
+            if (!hadith.arabicTitle.empty()) {
+                const std::wstring titleText =
+                    sanitizeArabicText(wide(hadith.arabicTitle));
+                if (!titleText.empty()) {
+                    appendParagraph(doc, titleText, RunKind::TitleArabic,
+                                    ParagraphKind::TitleArabic);
+                }
+            }
+            for (const std::string &paragraph : hadith.arabic) {
+                const std::wstring text =
+                    sanitizeArabicText(wide(paragraph));
+                if (!text.empty()) appendArabicText(doc, text, options);
+            }
+        }
+        if (showTranslation) {
+            bool firstRussian = true;
+            for (const std::string &paragraph : hadith.russian) {
+                const std::wstring text =
+                    sanitizeTranslationText(wide(paragraph));
+                if (firstRussian && !cleanTitle.empty()
+                    && text == cleanTitle) {
+                    firstRussian = false;
+                    continue;
+                }
+                firstRussian = false;
+                if (!text.empty()) appendTranslationParagraph(doc, text);
+            }
+        }
+
+        if (!doc.paragraphs.empty()) doc.paragraphs.back().lastInHadith = true;
+        HadithRange range;
+        range.number = hadith.n;
+        range.start = hadithStart;
+        range.end = static_cast<int>(doc.text.size());
+        doc.hadiths.push_back(range);
+    }
+    if (doc.paragraphs.empty()) {
+        appendTranslationParagraph(doc, L"В этом разделе нет хадисов. Выберите другой раздел.");
+    }
+    return doc;
+}
+
+void applyDocumentToRichEdit(HWND richEdit, const RenderDocument &doc,
+                             const RenderOptions &options) {
+    if (!richEdit) return;
+    SendMessageW(richEdit, WM_SETREDRAW, FALSE, 0);
+    const LRESULT oldEventMask =
+        SendMessageW(richEdit, EM_SETEVENTMASK, 0, 0);
+    SendMessageW(richEdit, EM_SETREADONLY, FALSE, 0);
+    SendMessageW(richEdit, EM_SETUNDOLIMIT, 0, 0);
+    enableRichEditBackground(richEdit);
+
+    const CHARFORMAT2W base = makeCharFormat(options, RunKind::Translation);
+    SendMessageW(richEdit, EM_SETCHARFORMAT, SCF_DEFAULT,
+                 reinterpret_cast<LPARAM>(&base));
+    SendMessageW(richEdit, WM_SETTEXT, 0,
+                 reinterpret_cast<LPARAM>(doc.text.c_str()));
+
+    for (const FormatRun &run : doc.runs) {
+        if (run.end <= run.start || runMatchesBase(run.kind)) continue;
+        CHARFORMAT2W cf = makeCharFormat(options, run.kind);
+        selectRange(richEdit, run.start, run.end);
+        SendMessageW(richEdit, EM_SETCHARFORMAT, SCF_SELECTION,
+                     reinterpret_cast<LPARAM>(&cf));
+    }
+
+    const PARAFORMAT2 baseParagraph = makeParagraphFormat(
+        ParagraphKind::Translation, false, options.arabicSize);
+    const int totalLength = static_cast<int>(
+        SendMessageW(richEdit, WM_GETTEXTLENGTH, 0, 0));
+    selectRange(richEdit, 0, totalLength);
+    SendMessageW(richEdit, EM_SETPARAFORMAT, 0,
+                 reinterpret_cast<LPARAM>(&baseParagraph));
+
+    size_t index = 0;
+    while (index < doc.paragraphs.size()) {
+        const ParagraphRange &first = doc.paragraphs[index];
+        if (first.end <= first.start) {
+            ++index;
+            continue;
+        }
+        PARAFORMAT2 pf = makeParagraphFormat(first.kind, first.lastInHadith,
+                                             options.arabicSize);
+        if (sameParagraphFormat(pf, baseParagraph)) {
+            ++index;
+            continue;
+        }
+        size_t last = index;
+        int groupEnd = first.end;
+        while (last + 1 < doc.paragraphs.size()) {
+            const ParagraphRange &next = doc.paragraphs[last + 1];
+            if (next.end <= next.start) break;
+            const PARAFORMAT2 nextPf = makeParagraphFormat(
+                next.kind, next.lastInHadith, options.arabicSize);
+            if (!sameParagraphFormat(nextPf, pf)) break;
+            ++last;
+            groupEnd = next.end;
+        }
+        selectRange(richEdit, first.start, groupEnd);
+        SendMessageW(richEdit, EM_SETPARAFORMAT, 0,
+                     reinterpret_cast<LPARAM>(&pf));
+        index = last + 1;
+    }
+
+    SendMessageW(richEdit, EM_SETREADONLY, TRUE, 0);
+    SendMessageW(richEdit, EM_EMPTYUNDOBUFFER, 0, 0);
+    SendMessageW(richEdit, EM_SETMODIFY, FALSE, 0);
+    selectRange(richEdit, 0, 0);
+    SendMessageW(richEdit, EM_SETEVENTMASK, 0, oldEventMask);
+    SendMessageW(richEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(richEdit, nullptr, TRUE);
+}
+
+void scrollToHadith(HWND richEdit, const RenderDocument &doc, int hadith) {
+    if (!richEdit) return;
+    const HadithRange *range = doc.rangeForHadith(hadith);
+    if (!range) return;
+    const int lineCount =
+        static_cast<int>(SendMessageW(richEdit, EM_GETLINECOUNT, 0, 0));
+    if (lineCount <= 1) return;
+    const int firstLine = static_cast<int>(
+        SendMessageW(richEdit, EM_EXLINEFROMCHAR, 0, range->start));
+    const int lastChar = std::max(range->start, range->end - 1);
+    const int lastLine = static_cast<int>(
+        SendMessageW(richEdit, EM_EXLINEFROMCHAR, 0, lastChar));
+    const int midLine = std::max(0, (firstLine + lastLine) / 2);
+    const int firstVisible = static_cast<int>(
+        SendMessageW(richEdit, EM_GETFIRSTVISIBLELINE, 0, 0));
+
+    int visibleLines = 0;
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE;
+    if (GetScrollInfo(richEdit, SB_VERT, &info) && info.nPage > 0
+        && info.nMax > 0) {
+        const double averageLineHeight =
+            static_cast<double>(info.nMax) / static_cast<double>(lineCount);
+        if (averageLineHeight > 0.0) {
+            visibleLines =
+                static_cast<int>(static_cast<double>(info.nPage)
+                                 / averageLineHeight);
+        }
+    }
+    if (visibleLines <= 0) {
+        RECT rc{};
+        GetClientRect(richEdit, &rc);
+        visibleLines = std::max(1, static_cast<int>(rc.bottom - rc.top) / 20);
+    }
+    int desiredFirst = midLine - std::max(1, visibleLines) / 2;
+    desiredFirst = std::clamp(desiredFirst, 0, std::max(0, lineCount - 1));
+    const int delta = desiredFirst - firstVisible;
+    if (delta != 0) {
+        SendMessageW(richEdit, EM_LINESCROLL, 0, delta);
+    }
+}
+
+void focusHadith(HWND richEdit, const RenderDocument &doc, int hadith) {
+    if (!richEdit) return;
+    const HadithRange *range = doc.rangeForHadith(hadith);
+    if (!range) return;
+    selectRange(richEdit, range->start, range->start);
+    scrollToHadith(richEdit, doc, hadith);
+}
+
+void highlightHadithBlock(HWND richEdit, const RenderDocument &doc, int hadith) {
+    if (!richEdit) return;
+    const HadithRange *range = doc.rangeForHadith(hadith);
+    if (!range) return;
+    int blockEnd = range->end;
+    while (blockEnd > range->start && doc.text[blockEnd - 1] == L'\r') {
+        --blockEnd;
+    }
+    selectRange(richEdit, range->start, blockEnd);
+    scrollToHadith(richEdit, doc, hadith);
+}
+
+void highlightQuery(HWND richEdit, const RenderDocument &doc, int hadith,
+                    const std::vector<std::wstring> &words) {
+    if (!richEdit) return;
+    const HadithRange *range = doc.rangeForHadith(hadith);
+    if (!range) return;
+    const auto ranges =
+        findQueryRangesWide(doc.text, range->start, range->end, words);
+    SendMessageW(richEdit, WM_SETREDRAW, FALSE, 0);
+    if (!ranges.empty()) {
+        CHARFORMAT2W cf{};
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_COLOR | CFM_BACKCOLOR;
+        cf.dwEffects = 0;
+        cf.crTextColor = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        cf.crBackColor = GetSysColor(COLOR_HIGHLIGHT);
+        for (const auto &match : ranges) {
+            selectRange(richEdit, match.first, match.second);
+            SendMessageW(richEdit, EM_SETCHARFORMAT, SCF_SELECTION,
+                         reinterpret_cast<LPARAM>(&cf));
+        }
+    }
+    selectRange(richEdit, range->start, range->start);
+    scrollToHadith(richEdit, doc, hadith);
+    SendMessageW(richEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(richEdit, nullptr, TRUE);
+}

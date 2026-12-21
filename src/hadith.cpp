@@ -1,0 +1,269 @@
+#include "hadith.h"
+
+#include "data_ids.h"
+#include "json.h"
+#include "util.h"
+
+#include "miniz.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cwchar>
+
+namespace {
+
+bool parseBookInfo(const Json &item, BookInfo &out) {
+    if (!item.isObject()) return false;
+    out.number = item.get("number").asInt();
+    out.id = item.get("id").asString();
+    out.title = item.get("title").asString();
+    out.arabicTitle = item.get("arabicTitle").asString();
+    out.description = item.get("description").asString();
+    out.sectionCount = item.get("sectionCount").asInt();
+    out.hadithCount = item.get("hadithCount").asInt();
+    return out.number >= 1 && out.number <= HadithData::bookCount()
+        && !out.title.empty() && out.hadithCount > 0;
+}
+
+bool parseSectionInfo(const Json &item, SectionInfo &out) {
+    if (!item.isObject()) return false;
+    out.book = item.get("book").asInt();
+    out.number = item.get("number").asInt();
+    out.title = item.get("title").asString();
+    out.arabicTitle = item.get("arabicTitle").asString();
+    out.depth = item.get("depth").asInt();
+    out.hadithCount = item.get("hadithCount").asInt();
+    return out.book >= 1 && out.book <= HadithData::bookCount()
+        && out.number >= 1 && !out.title.empty();
+}
+
+std::vector<std::string> parseParagraphs(const Json &value) {
+    std::vector<std::string> out;
+    if (!value.isArray()) return out;
+    out.reserve(value.array().size());
+    for (const Json &item : value.array()) {
+        const std::string text = item.asString();
+        if (!text.empty()) out.push_back(text);
+    }
+    return out;
+}
+
+}  // namespace
+
+bool loadResourceBytes(HMODULE module, int resourceId, std::vector<unsigned char> &out) {
+    if (!module) module = GetModuleHandleW(nullptr);
+    HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+    if (!res) return false;
+    DWORD size = SizeofResource(module, res);
+    if (size == 0) return false;
+    HGLOBAL handle = LoadResource(module, res);
+    if (!handle) return false;
+    const void *data = LockResource(handle);
+    if (!data) return false;
+    out.assign(static_cast<const unsigned char *>(data),
+               static_cast<const unsigned char *>(data) + size);
+    return true;
+}
+
+bool inflateZlib(const unsigned char *data, size_t size, std::string &out,
+                 std::string *error) {
+    out.clear();
+    if (!data || size == 0) {
+        if (error) *error = "empty zlib stream";
+        return false;
+    }
+    mz_stream stream{};
+    if (mz_inflateInit(&stream) != MZ_OK) {
+        if (error) *error = "mz_inflateInit failed";
+        return false;
+    }
+    stream.next_in = const_cast<unsigned char *>(data);
+    stream.avail_in = static_cast<mz_uint>(size);
+    unsigned char buffer[32768];
+    int status = MZ_OK;
+    size_t total = 0;
+    do {
+        stream.next_out = buffer;
+        stream.avail_out = static_cast<mz_uint>(sizeof(buffer));
+        status = mz_inflate(&stream, MZ_NO_FLUSH);
+        if (status != MZ_OK && status != MZ_STREAM_END) {
+            mz_inflateEnd(&stream);
+            if (error) *error = "zlib inflate failed";
+            return false;
+        }
+        size_t produced = sizeof(buffer) - stream.avail_out;
+        if (total + produced > 160u * 1024u * 1024u) {
+            mz_inflateEnd(&stream);
+            if (error) *error = "zlib output too large";
+            return false;
+        }
+        out.append(reinterpret_cast<const char *>(buffer), produced);
+        total += produced;
+    } while (status != MZ_STREAM_END);
+    mz_inflateEnd(&stream);
+    return true;
+}
+
+bool loadZlibResource(HMODULE module, int resourceId, std::string &out,
+                      std::string *error) {
+    std::vector<unsigned char> packed;
+    if (!loadResourceBytes(module, resourceId, packed)) {
+        if (error) {
+            char buffer[96];
+            std::snprintf(buffer, sizeof(buffer),
+                          "resource %d not found (module=%p)", resourceId,
+                          static_cast<void *>(module ? module : GetModuleHandleW(nullptr)));
+            *error = buffer;
+        }
+        return false;
+    }
+    return inflateZlib(packed.data(), packed.size(), out, error);
+}
+
+bool HadithData::loadMetaFromJson(const std::string &json, std::string *error) {
+    m_books.clear();
+    m_sections.clear();
+    std::string parseError;
+    Json root = Json::parse(json, &parseError);
+    if (!root.isObject()) {
+        if (error) *error = parseError.empty() ? "meta JSON is not an object" : parseError;
+        return false;
+    }
+    for (const Json &item : root.get("books").array()) {
+        BookInfo info;
+        if (parseBookInfo(item, info)) m_books.push_back(info);
+    }
+    for (const Json &item : root.get("sections").array()) {
+        SectionInfo info;
+        if (parseSectionInfo(item, info)) m_sections.push_back(info);
+    }
+    if (m_books.size() != static_cast<size_t>(bookCount())) {
+        if (error) *error = "meta must contain 9 books";
+        return false;
+    }
+    if (m_sections.empty()) {
+        if (error) *error = "meta must contain sections";
+        return false;
+    }
+    return true;
+}
+
+bool HadithData::loadFromResources(HMODULE module) {
+    m_filesMode = false;
+    m_module = module ? module : GetModuleHandleW(nullptr);
+    std::string json;
+    std::string error;
+    if (!loadZlibResource(m_module, IDR_DATA_ISNAD_META, json, &error)) {
+        return false;
+    }
+    return loadMetaFromJson(json, &error);
+}
+
+bool HadithData::loadFromFiles(const std::wstring &dataDir) {
+    m_filesMode = true;
+    m_dataDir = dataDir;
+    std::string json;
+    if (!readFileUtf8(m_dataDir + L"\\books.json", json)) return false;
+    return loadMetaFromJson(json, nullptr);
+}
+
+const BookInfo *HadithData::bookInfo(int number) const {
+    for (const BookInfo &info : m_books) {
+        if (info.number == number) return &info;
+    }
+    return nullptr;
+}
+
+const SectionInfo *HadithData::sectionInfo(int book, int number) const {
+    for (const SectionInfo &info : m_sections) {
+        if (info.book == book && info.number == number) return &info;
+    }
+    return nullptr;
+}
+
+bool HadithData::parseBookJson(const std::string &json, Book &out,
+                               std::string *error) {
+    out = Book{};
+    std::string parseError;
+    Json root = Json::parse(json, &parseError);
+    if (!root.isObject()) {
+        if (error) *error = parseError.empty() ? "book JSON is not an object" : parseError;
+        return false;
+    }
+    out.number = root.get("number").asInt();
+    out.id = root.get("id").asString();
+    out.title = root.get("title").asString();
+    out.arabicTitle = root.get("arabicTitle").asString();
+    out.description = root.get("description").asString();
+    const Json &sections = root.get("sections");
+    if (!sections.isArray()) {
+        if (error) *error = "book sections missing";
+        return false;
+    }
+    out.sections.reserve(sections.array().size());
+    for (const Json &sectionJson : sections.array()) {
+        if (!sectionJson.isObject()) continue;
+        Section section;
+        section.number = sectionJson.get("number").asInt();
+        section.title = sectionJson.get("title").asString();
+        section.arabicTitle = sectionJson.get("arabicTitle").asString();
+        section.depth = sectionJson.get("depth").asInt();
+        const Json &hadiths = sectionJson.get("hadiths");
+        if (hadiths.isArray()) {
+            section.hadiths.reserve(hadiths.array().size());
+            for (const Json &hadithJson : hadiths.array()) {
+                if (!hadithJson.isObject()) continue;
+                Hadith hadith;
+                hadith.n = hadithJson.get("n").asInt();
+                hadith.title = hadithJson.get("title").asString();
+                hadith.arabicTitle = hadithJson.get("arabicTitle").asString();
+                hadith.description = hadithJson.get("description").asString();
+                hadith.arabic = parseParagraphs(hadithJson.get("arabic"));
+                hadith.russian = parseParagraphs(hadithJson.get("russian"));
+                if (hadith.n < 1) continue;
+                section.hadiths.push_back(std::move(hadith));
+            }
+        }
+        if (section.number < 1) continue;
+        out.sections.push_back(std::move(section));
+    }
+    if (out.number < 1 || out.number > bookCount() || out.sections.empty()) {
+        if (error) *error = "book data is incomplete";
+        return false;
+    }
+    return true;
+}
+
+bool HadithData::loadBook(int number, Book &out, std::string *error) const {
+    if (number < 1 || number > bookCount()) {
+        if (error) *error = "book number out of range";
+        return false;
+    }
+    std::string json;
+    if (m_filesMode) {
+        wchar_t name[48];
+        std::swprintf(name, sizeof(name) / sizeof(name[0]), L"\\books\\%03d.json", number);
+        if (!readFileUtf8(m_dataDir + name, json)) {
+            if (error) *error = "book file not found";
+            return false;
+        }
+    } else {
+        if (!loadZlibResource(m_module, IDR_DATA_BOOK_BASE + number, json, error)) {
+            return false;
+        }
+    }
+    return parseBookJson(json, out, error);
+}
+
+bool HadithData::loadSearchPackJson(int index, std::string &out,
+                                    std::string *error) const {
+    if (index < 0 || index >= searchPackCount()) {
+        if (error) *error = "search pack index out of range";
+        return false;
+    }
+    if (m_filesMode) {
+        if (error) *error = "search packs are only available from resources";
+        return false;
+    }
+    return loadZlibResource(m_module, IDR_DATA_SEARCH_BASE + index, out, error);
+}
