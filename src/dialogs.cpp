@@ -448,7 +448,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             }
         }
         const wchar_t *text =
-            L"Версия 1.0.3\r\n\r\n"
+            L"Версия 1.0.4\r\n\r\n"
             L"Офлайн-читалка сборников хадисов на русском и арабском "
             L"языках.\r\n\r\n"
             L"Источник текстов: isnad.link — 9 сборников хадисов "
