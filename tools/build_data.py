@@ -47,6 +47,53 @@ JALLA_RU = "велик Его величие"
 SALAWAT_AR = "صلى الله عليه وسلم"
 JALLA_AR = "جل جلاله"
 
+SALAWAT_TOKEN = "\x01"
+OPEN_BEFORE_SALAWAT = set("([{«‹„“\"'—–-:;")
+CLOSE_AFTER_SALAWAT = set(".,;:!?…)]}»›”\"'—–-([{«‹„“")
+OPENING_AFTER_SALAWAT = set("([{«‹„“")
+TIGHT_PUNCTUATION = set(".,;:!?…)]}»›”\"'")
+
+
+def apply_salawat_punctuation(text: str) -> str:
+    """Set off the Russian salawat phrase with commas as an appositive.
+
+    "Посланник Аллаха ﷺ сказал" becomes
+    "Посланник Аллаха, мир ему и благословение Аллаха, сказал";
+    commas are omitted next to existing punctuation and brackets.
+    """
+    if SALAWAT_TOKEN not in text:
+        return text
+    segments = text.split(SALAWAT_TOKEN)
+    out = segments[0]
+    for seg in segments[1:]:
+        left = out.rstrip()
+        prev = left[-1] if left else ""
+        right = seg.lstrip()
+        nxt = right[0] if right else ""
+        add_lead = bool(prev) and prev != "," and prev not in OPEN_BEFORE_SALAWAT
+        add_trail = bool(nxt) and nxt != "," and nxt not in CLOSE_AFTER_SALAWAT
+        if add_lead:
+            out = left + ", "
+        elif prev == ",":
+            out = left + " "
+        elif prev and prev not in OPEN_BEFORE_SALAWAT:
+            out = left + " "
+        else:
+            out = left
+        out += SALAWAT_RU
+        if add_trail:
+            out += ","
+            if seg and not seg[0].isspace():
+                out += " "
+            out += seg
+        elif nxt in TIGHT_PUNCTUATION:
+            out += seg.lstrip()
+        elif nxt in OPENING_AFTER_SALAWAT and seg and not seg[0].isspace():
+            out += " " + seg
+        else:
+            out += seg
+    return WS_RE.sub(" ", out).strip()
+
 
 def sanitize_russian(text: str) -> str:
     out: list[str] = []
@@ -55,7 +102,7 @@ def sanitize_russian(text: str) -> str:
         if cp in STRIP_CHARS:
             continue
         if cp == 0xFDFA:
-            out.append(SALAWAT_RU)
+            out.append(SALAWAT_TOKEN)
         elif cp == 0xFDFB:
             out.append(JALLA_RU)
         elif cp == 0xFD3E:
@@ -70,7 +117,7 @@ def sanitize_russian(text: str) -> str:
             out.append(" ")
         else:
             out.append(ch)
-    return WS_RE.sub(" ", "".join(out)).strip()
+    return apply_salawat_punctuation(WS_RE.sub(" ", "".join(out)).strip())
 
 
 def sanitize_arabic(text: str) -> str:
