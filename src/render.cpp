@@ -123,7 +123,8 @@ PARAFORMAT2 makeParagraphFormat(ParagraphKind kind, bool lastInHadith,
         pf.dwMask |= PFM_RTLPARA;
         pf.wEffects |= PFE_RTLPARA;
         pf.wAlignment = PFA_RIGHT;
-        pf.dxRightIndent = 180;
+        pf.dxStartIndent = 220;
+        pf.dxRightIndent = 220;
         pf.dySpaceBefore = 100;
         pf.dySpaceAfter = 160;
         break;
@@ -131,14 +132,16 @@ PARAFORMAT2 makeParagraphFormat(ParagraphKind kind, bool lastInHadith,
         pf.dwMask |= PFM_RTLPARA;
         pf.wEffects |= PFE_RTLPARA;
         pf.wAlignment = PFA_RIGHT;
-        pf.dxRightIndent = 180;
+        pf.dxStartIndent = 220;
+        pf.dxRightIndent = 220;
         pf.dySpaceAfter = 200;
         break;
     case ParagraphKind::ArabicWrap:
         pf.dwMask |= PFM_RTLPARA;
         pf.wEffects |= PFE_RTLPARA;
         pf.wAlignment = PFA_RIGHT;
-        pf.dxRightIndent = 180;
+        pf.dxStartIndent = 220;
+        pf.dxRightIndent = 220;
         pf.dySpaceAfter = std::max<LONG>(80, arabicSize * 5);
         break;
     case ParagraphKind::Translation:

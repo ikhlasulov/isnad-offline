@@ -964,18 +964,6 @@ void MainWindow::layout() {
     const int tabW = std::max(sx(100), width - tabX * 2);
     const int tabH = std::max(sx(100), height - statusHeight - tabY - sx(6));
     MoveWindow(m_tab, tabX, tabY, tabW, tabH, TRUE);
-    RECT firstTab{};
-    TabCtrl_GetItemRect(m_tab, 0, &firstTab);
-    POINT bgTopLeft{0, firstTab.bottom};
-    POINT bgBottomRight{tabW, tabH};
-    MapWindowPoints(m_tab, m_hwnd, &bgTopLeft, 1);
-    MapWindowPoints(m_tab, m_hwnd, &bgBottomRight, 1);
-    if (m_tabBack) {
-        MoveWindow(m_tabBack, bgTopLeft.x, bgTopLeft.y,
-                   std::max(1, static_cast<int>(bgBottomRight.x - bgTopLeft.x)),
-                   std::max(1, static_cast<int>(bgBottomRight.y - bgTopLeft.y)),
-                   TRUE);
-    }
 
     RECT content{0, 0, tabW, tabH};
     TabCtrl_AdjustRect(m_tab, FALSE, &content);
@@ -987,6 +975,9 @@ void MainWindow::layout() {
         std::max(sx(50), static_cast<int>(content.right - content.left));
     const int ch =
         std::max(sx(50), static_cast<int>(content.bottom - content.top));
+    if (m_tabBack) {
+        MoveWindow(m_tabBack, cx, cy, cw, ch, TRUE);
+    }
 
     layoutReading(RECT{cx, cy, cx + cw, cy + ch});
     layoutSearch(RECT{cx, cy, cx + cw, cy + ch});
