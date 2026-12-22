@@ -43,8 +43,8 @@ def main() -> int:
 
     manifest = (ROOT / "src" / "app.manifest").read_text(encoding="utf-8")
     manifest = re.sub(
-        r'version="[0-9.]+"',
-        f'version="{dotted}"',
+        r'(<assemblyIdentity\b[^>]*\bversion=")[0-9.]+(")',
+        rf'\g<1>{dotted}\g<2>',
         manifest,
         count=1,
     )
