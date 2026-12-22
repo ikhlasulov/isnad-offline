@@ -2349,9 +2349,25 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_CREATE:
         return onCreate() ? 0 : -1;
+    case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wParam);
         HWND control = reinterpret_cast<HWND>(lParam);
+        wchar_t className[64] = L"";
+        if (control) GetClassNameW(control, className, 64);
+        const bool windowBackground =
+            message == WM_CTLCOLOREDIT
+            || _wcsnicmp(className, L"RICHEDIT", 8) == 0
+            || _wcsicmp(className, L"EDIT") == 0;
+        if (windowBackground) {
+            SetBkMode(dc, OPAQUE);
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            SetTextColor(dc, GetSysColor(
+                control && !IsWindowEnabled(control)
+                    ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+            return reinterpret_cast<LRESULT>(
+                GetSysColorBrush(COLOR_WINDOW));
+        }
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(
             control && !IsWindowEnabled(control)
