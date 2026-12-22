@@ -116,6 +116,8 @@ PARAFORMAT2 makeParagraphFormat(ParagraphKind kind, bool lastInHadith,
     pf.dySpaceAfter = 0;
     switch (kind) {
     case ParagraphKind::Title:
+        pf.dxStartIndent = 220;
+        pf.dxRightIndent = 100;
         pf.dySpaceBefore = 180;
         pf.dySpaceAfter = 80;
         break;

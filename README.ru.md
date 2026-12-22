@@ -99,7 +99,7 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Установщик
 
-Скачайте `Isnad-1.0.16-setup.exe` со страницы
+Скачайте `Isnad-1.0.17-setup.exe` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) и запустите.
 Стандартный мастер установит приложение для всех пользователей:
 
@@ -113,12 +113,12 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Portable-архив
 
-Скачайте `Isnad-1.0.16-win32.zip` со страницы
+Скачайте `Isnad-1.0.17-win32.zip` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), распакуйте в
 любую папку и запустите `Isnad.exe`:
 
 ```text
-Isnad-1.0.16-win32\
+Isnad-1.0.17-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -173,7 +173,7 @@ build/test_isnad.exe    — консольный тест ядра
 ISCC.exe installer\Isnad.iss
 ```
 
-Он создаёт `dist/Isnad-1.0.16-setup.exe`.
+Он создаёт `dist/Isnad-1.0.17-setup.exe`.
 
 ## Тесты
 
