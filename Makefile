@@ -68,7 +68,7 @@ $(BUILD)/miniz_%.o: $(COMMON_DIR)/src/third_party/miniz/%.c $(COMMON_DIR)/src/th
 $(BUILD)/app.res: src/app.rc src/app.manifest $(BUILD)/gen/gen_version.manifest src/resource.h $(GEN) \
 		src/assets/app.ico \
 		build/gen/meta.json.z build/gen/chunk_0000.json.z \
-		build/gen/chunk_1374.json.z \
+		build/gen/chunk_2078.json.z \
 		build/gen/search_0.json.z build/gen/search_1.json.z | $(BUILD)
 	$(RC) -I src -I build/gen -i src/app.rc -O coff -o $@
 

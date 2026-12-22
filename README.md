@@ -45,7 +45,7 @@ works without a network connection and does not collect any data.
   zlib-compressed `RCDATA` resources; no external data files or network
   access.
 - **Lazy loading**: only collection and section metadata is read at startup.
-  Every section is split into 20-hadith chunks: opening a section loads only
+  Every section is split into 10-hadith chunks: opening a section loads only
   its first chunk, and further chunks are appended on demand as you scroll.
   Only the current section is kept in memory, so the application opens
   quickly and uses far less memory than loading a whole collection.
@@ -98,7 +98,7 @@ works without a network connection and does not collect any data.
 
 ### Installer
 
-Download `Isnad-1.0.17-setup.exe` from
+Download `Isnad-1.0.18-setup.exe` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) and run it.
 The standard wizard installs the application for all users:
 
@@ -112,12 +112,12 @@ installation folder contains `Isnad.exe` and the standard uninstaller
 
 ### Portable archive
 
-Download `Isnad-1.0.17-win32.zip` from
+Download `Isnad-1.0.18-win32.zip` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), extract it to
 any folder and run `Isnad.exe`:
 
 ```text
-Isnad-1.0.17-win32\
+Isnad-1.0.18-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -173,7 +173,7 @@ from `installer/Isnad.iss`:
 ISCC.exe installer\Isnad.iss
 ```
 
-It produces `dist/Isnad-1.0.17-setup.exe`.
+It produces `dist/Isnad-1.0.18-setup.exe`.
 
 ## Testing
 

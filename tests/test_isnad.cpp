@@ -535,30 +535,38 @@ void testData(const HadithData &data) {
     CHECK(!data.loadSection(10, 1, missingSection, &error));
     CHECK(!error.empty());
 
-    CHECK(data.sectionChunkCount(1, 3) == 3);
+    CHECK(data.sectionChunkCount(1, 3) == 5);
     CHECK(data.sectionChunkCount(1, 0) == 0);
     CHECK(data.sectionChunkCount(1, 9999) == 0);
-    Section chunk0, chunk1, chunk2;
+    Section chunk0, chunk1, chunk2, chunk3, chunk4;
     CHECK(data.loadSectionChunk(1, 3, 0, chunk0, &error));
     CHECK(data.loadSectionChunk(1, 3, 1, chunk1, &error));
     CHECK(data.loadSectionChunk(1, 3, 2, chunk2, &error));
-    CHECK(chunk0.number == 3 && chunk0.hadiths.size() == 20);
-    CHECK(chunk1.number == 3 && chunk1.hadiths.size() == 20);
-    CHECK(chunk2.number == 3 && chunk2.hadiths.size() == 3);
+    CHECK(data.loadSectionChunk(1, 3, 3, chunk3, &error));
+    CHECK(data.loadSectionChunk(1, 3, 4, chunk4, &error));
+    CHECK(chunk0.number == 3 && chunk0.hadiths.size() == 10);
+    CHECK(chunk1.number == 3 && chunk1.hadiths.size() == 10);
+    CHECK(chunk2.number == 3 && chunk2.hadiths.size() == 10);
+    CHECK(chunk3.number == 3 && chunk3.hadiths.size() == 10);
+    CHECK(chunk4.number == 3 && chunk4.hadiths.size() == 3);
     if (bukhari.sections.size() > 2) {
         const std::vector<Hadith> &full = bukhari.sections[2].hadiths;
-        if (full.size() >= 43 && chunk0.hadiths.size() == 20) {
+        if (full.size() >= 43 && chunk0.hadiths.size() == 10) {
             CHECK(chunk0.hadiths.front().n == full.front().n);
-            CHECK(chunk0.hadiths.back().n == full[19].n);
-            CHECK(chunk1.hadiths.front().n == full[20].n);
-            CHECK(chunk1.hadiths.back().n == full[39].n);
-            CHECK(chunk2.hadiths.front().n == full[40].n);
-            CHECK(chunk2.hadiths.back().n == full.back().n);
+            CHECK(chunk0.hadiths.back().n == full[9].n);
+            CHECK(chunk1.hadiths.front().n == full[10].n);
+            CHECK(chunk1.hadiths.back().n == full[19].n);
+            CHECK(chunk2.hadiths.front().n == full[20].n);
+            CHECK(chunk2.hadiths.back().n == full[29].n);
+            CHECK(chunk3.hadiths.front().n == full[30].n);
+            CHECK(chunk3.hadiths.back().n == full[39].n);
+            CHECK(chunk4.hadiths.front().n == full[40].n);
+            CHECK(chunk4.hadiths.back().n == full.back().n);
         }
     }
     Section badChunk;
     CHECK(!data.loadSectionChunk(1, 3, -1, badChunk, &error));
-    CHECK(!data.loadSectionChunk(1, 3, 3, badChunk, &error));
+    CHECK(!data.loadSectionChunk(1, 3, 5, badChunk, &error));
     CHECK(!data.loadSectionChunk(1, 9999, 0, badChunk, &error));
     CHECK(!data.loadSectionChunk(0, 1, 0, badChunk, &error));
     bool sawFirst = false;
