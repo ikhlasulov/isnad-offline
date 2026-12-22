@@ -94,20 +94,6 @@ works without a network connection and does not collect any data.
   controls or HTML/WebView engine.
 - **Privacy**: no telemetry, no account and no network access.
 
-## Screenshots
-
-| Reading | Search |
-|---|---|
-| ![Reading](README/main.png) | ![Search](README/search.png) |
-
-| Highlight | Settings |
-|---|---|
-| ![Highlight](README/highlight.png) | ![Settings](README/settings.png) |
-
-| Go to hadith | About collections |
-|---|---|
-| ![Go to hadith](README/goto.png) | ![About collections](README/about-books.png) |
-
 ## Installation
 
 ### Installer
@@ -242,7 +228,7 @@ data/                normalized books, sections and reports
 build/gen/           generated resource ids and compressed resources
 tests/               test_isnad.cpp, test-wine.sh
 installer/           Inno Setup script for the Windows installer
-README/              logo and interface screenshots
+README/              logo and interface screenshot
 tools/               downloader, data builder, resource packer
 ```
 
