@@ -107,7 +107,7 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Установщик
 
-Скачайте `Isnad-1.0.7-setup.exe` со страницы
+Скачайте `Isnad-1.0.8-setup.exe` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) и запустите.
 Стандартный мастер установит приложение для всех пользователей:
 
@@ -121,12 +121,12 @@ Windows XP–11, следует системной теме, цветам и ш�
 
 ### Portable-архив
 
-Скачайте `Isnad-1.0.7-win32.zip` со страницы
+Скачайте `Isnad-1.0.8-win32.zip` со страницы
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), распакуйте в
 любую папку и запустите `Isnad.exe`:
 
 ```text
-Isnad-1.0.7-win32\
+Isnad-1.0.8-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -181,7 +181,7 @@ build/test_isnad.exe    — консольный тест ядра
 ISCC.exe installer\Isnad.iss
 ```
 
-Он создаёт `dist/Isnad-1.0.7-setup.exe`.
+Он создаёт `dist/Isnad-1.0.8-setup.exe`.
 
 ## Тесты
 
@@ -191,7 +191,7 @@ make test
 ./test-wine.sh
 ```
 
-Ожидаемый результат: `47955 passed, 0 failed`. `./test-wine.sh` также
+Ожидаемый результат: `47970 passed, 0 failed`. `./test-wine.sh` также
 запускает приложение в Wine/Xvfb (с классическим оформлением Wine: winecfg →
 Desktop Integration → No Theme) и сохраняет скриншоты в `tests/out/`: чтение,
 фильтр дерева, пустой поиск, результаты, «ничего не найдено», подсветка,

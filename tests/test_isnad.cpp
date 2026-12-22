@@ -143,6 +143,38 @@ void testSettings() {
     CHECK(fromDisk.showArabic);
     CHECK(!fromDisk.showTranslation);
     DeleteFileW(path.c_str());
+
+    // Incompatible or damaged configs are recreated with defaults.
+    const std::wstring oldPath = tempPath(L"settings-old.json");
+    CHECK(writeFileAtomicUtf8(
+        oldPath,
+        "{\"layout_version\":1,\"last_book\":4,\"last_section\":12,"
+        "\"last_hadith\":345,\"show_translation\":false,"
+        "\"window_x\":1,\"window_y\":2,\"window_w\":1300,\"window_h\":900}"));
+    AppSettings oldConfig;
+    oldConfig.lastBook = 2;
+    CHECK(!oldConfig.load(oldPath));
+    CHECK(oldConfig.lastBook == 1);
+    CHECK(oldConfig.lastSection == 1 && oldConfig.lastHadith == 1);
+    CHECK(oldConfig.showTranslation);
+    CHECK(!oldConfig.windowSaved);
+    std::string rewritten;
+    CHECK(readFileUtf8(oldPath, rewritten));
+    const Json rewrittenJson = Json::parse(rewritten);
+    CHECK(rewrittenJson.isObject());
+    CHECK(rewrittenJson.get("layout_version").asInt() == 2);
+    CHECK(rewrittenJson.get("last_book").asInt() == 1);
+    DeleteFileW(oldPath.c_str());
+
+    const std::wstring brokenPath = tempPath(L"settings-broken.json");
+    CHECK(writeFileAtomicUtf8(brokenPath, "{broken"));
+    AppSettings brokenConfig;
+    brokenConfig.lastBook = 4;
+    CHECK(!brokenConfig.load(brokenPath));
+    CHECK(brokenConfig.lastBook == 1);
+    CHECK(readFileUtf8(brokenPath, rewritten));
+    CHECK(Json::parse(rewritten).get("layout_version").asInt() == 2);
+    DeleteFileW(brokenPath.c_str());
 }
 
 void testSanitizers() {

@@ -5,6 +5,12 @@
 
 #include <algorithm>
 
+namespace {
+
+constexpr int kLayoutVersion = 2;
+
+}  // namespace
+
 void AppSettings::clamp() {
     if (!showArabic && !showTranslation) showArabic = true;
     arabicSize = std::clamp(arabicSize, 18, 40);
@@ -35,7 +41,7 @@ Json settingsToJson(const AppSettings &s) {
         root.set("window_h", s.windowH);
         root.set("window_maximized", s.windowMaximized);
     }
-    root.set("layout_version", 1);
+    root.set("layout_version", kLayoutVersion);
     return root;
 }
 
@@ -78,7 +84,18 @@ bool AppSettings::load(const std::wstring &path) {
     if (!readFileUtf8(path, text)) return false;
     std::string error;
     Json root = Json::parse(text, &error);
-    if (!root.isObject()) return false;
+    bool compatible = root.isObject();
+    if (compatible) {
+        const Json &layout = root.get("layout_version");
+        compatible = layout.isNumber() && layout.asInt() == kLayoutVersion;
+    }
+    if (!compatible) {
+        // Recreate an incompatible or damaged config with safe defaults.
+        *this = AppSettings{};
+        clamp();
+        save(path);
+        return false;
+    }
     settingsFromJson(root, *this);
     clamp();
     return true;

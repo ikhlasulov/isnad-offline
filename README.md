@@ -106,7 +106,7 @@ works without a network connection and does not collect any data.
 
 ### Installer
 
-Download `Isnad-1.0.7-setup.exe` from
+Download `Isnad-1.0.8-setup.exe` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) and run it.
 The standard wizard installs the application for all users:
 
@@ -120,12 +120,12 @@ installation folder contains `Isnad.exe` and the standard uninstaller
 
 ### Portable archive
 
-Download `Isnad-1.0.7-win32.zip` from
+Download `Isnad-1.0.8-win32.zip` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), extract it to
 any folder and run `Isnad.exe`:
 
 ```text
-Isnad-1.0.7-win32\
+Isnad-1.0.8-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -181,7 +181,7 @@ from `installer/Isnad.iss`:
 ISCC.exe installer\Isnad.iss
 ```
 
-It produces `dist/Isnad-1.0.7-setup.exe`.
+It produces `dist/Isnad-1.0.8-setup.exe`.
 
 ## Testing
 
@@ -191,7 +191,7 @@ make test
 ./test-wine.sh
 ```
 
-Expected result: `47955 passed, 0 failed`. `./test-wine.sh` also launches the
+Expected result: `47970 passed, 0 failed`. `./test-wine.sh` also launches the
 application in Wine/Xvfb (with the classic Wine appearance: winecfg → Desktop
 Integration → No Theme) and writes `tests/out/` screenshots: reading, section
 tree filter, search empty state, search results, no results, highlight,
