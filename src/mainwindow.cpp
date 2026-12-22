@@ -592,7 +592,7 @@ void MainWindow::createControls() {
     };
     m_tab = CreateWindowExW(
         0, WC_TABCONTROLW, L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 0, 0, 0,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0,
         m_hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_TAB)),
         m_instance, nullptr);
     const std::wstring tabTitles[2] = {
@@ -609,7 +609,7 @@ void MainWindow::createControls() {
 
     auto createStatic = [this](const wchar_t *text, DWORD style, int id = 0) {
         return CreateWindowExW(
-            0, L"STATIC", text,
+            WS_EX_TRANSPARENT, L"STATIC", text,
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, 0, 0, 0, 0,
             m_hwnd,
             id ? reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)) : nullptr,
