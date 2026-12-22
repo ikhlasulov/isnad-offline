@@ -13,6 +13,169 @@
 
 namespace {
 
+std::string normalizeLanguageKey(const std::string &key) {
+    std::string lower;
+    lower.reserve(key.size());
+    for (unsigned char c : key) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '-'
+            || c == '_') {
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            lower.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            lower.push_back(static_cast<char>(c));
+        }
+    }
+    if (lower == "russian" || lower == "ru" || lower == "rus") return "ru";
+    if (lower == "english" || lower == "en" || lower == "eng") return "en";
+    if (lower == "arabic" || lower == "ar" || lower == "ara") return "ar";
+    return lower;
+}
+
+void storeLocalizedString(std::map<std::string, std::string> &out,
+                          const std::string &rawKey,
+                          const std::string &value) {
+    if (value.empty()) return;
+    const std::string code = normalizeLanguageKey(rawKey);
+    if (code.empty() || code == "ru" || code == "ar") return;
+    auto it = out.find(code);
+    if (it == out.end() || it->second.empty()) out[code] = value;
+}
+
+void parseMetadataTranslations(
+    const Json &item, std::map<std::string, std::string> *titles,
+    std::map<std::string, std::string> *descriptions) {
+    auto addStringField = [&](const char *field, const char *language,
+                              std::map<std::string, std::string> *target) {
+        if (!target) return;
+        const Json &value = item.get(field);
+        if (value.isString()) {
+            storeLocalizedString(*target, language, value.asString());
+        }
+    };
+    if (titles) {
+        addStringField("englishTitle", "en", titles);
+        for (const char *field :
+             {"titles", "localizedTitles", "titleTranslations"}) {
+            const Json &map = item.get(field);
+            if (!map.isObject()) continue;
+            for (const auto &entry : map.object()) {
+                if (entry.second.isString()) {
+                    storeLocalizedString(*titles, entry.first,
+                                         entry.second.asString());
+                }
+            }
+        }
+    }
+    if (descriptions) {
+        addStringField("englishDescription", "en", descriptions);
+        for (const char *field :
+             {"descriptions", "localizedDescriptions",
+              "descriptionTranslations"}) {
+            const Json &map = item.get(field);
+            if (!map.isObject()) continue;
+            for (const auto &entry : map.object()) {
+                if (entry.second.isString()) {
+                    storeLocalizedString(*descriptions, entry.first,
+                                         entry.second.asString());
+                }
+            }
+        }
+    }
+    for (const char *field : {"translations", "localizations"}) {
+        const Json &all = item.get(field);
+        if (!all.isObject()) continue;
+        for (const auto &entry : all.object()) {
+            const std::string code = normalizeLanguageKey(entry.first);
+            if (code.empty() || code == "ru" || code == "ar") continue;
+            const Json &value = entry.second;
+            if (!value.isObject()) continue;
+            if (titles && value.get("title").isString()) {
+                storeLocalizedString(*titles, code,
+                                     value.get("title").asString());
+            }
+            if (descriptions && value.get("description").isString()) {
+                storeLocalizedString(*descriptions, code,
+                                     value.get("description").asString());
+            }
+        }
+    }
+}
+
+std::vector<std::string> parseParagraphs(const Json &value);
+
+bool isParagraphStructuralKey(const std::string &key) {
+    return key == "n" || key == "title" || key == "arabicTitle"
+        || key == "description" || key == "arabic" || key == "russian"
+        || key == "translations" || key == "localizations"
+        || key == "titles" || key == "localizedTitles"
+        || key == "titleTranslations" || key == "descriptions"
+        || key == "localizedDescriptions" || key == "descriptionTranslations"
+        || key == "englishTitle" || key == "englishDescription";
+}
+
+std::vector<std::string> parseParagraphValue(const Json &value) {
+    if (value.isArray()) return parseParagraphs(value);
+    if (value.isString()) {
+        const std::string text = value.asString();
+        if (!text.empty()) return {text};
+    }
+    return {};
+}
+
+void parseHadithTranslations(const Json &item, Hadith &hadith) {
+    hadith.russian = parseParagraphs(item.get("russian"));
+    hadith.translations.clear();
+    auto storeParagraphs = [&](const std::string &rawKey,
+                               std::vector<std::string> paragraphs) {
+        if (paragraphs.empty()) return;
+        const std::string code = normalizeLanguageKey(rawKey);
+        if (code.empty() || code == "ar") return;
+        if (code == "ru") {
+            if (hadith.russian.empty()) {
+                hadith.russian = std::move(paragraphs);
+            }
+            return;
+        }
+        auto it = hadith.translations.find(code);
+        if (it == hadith.translations.end() || it->second.empty()) {
+            hadith.translations[code] = std::move(paragraphs);
+        }
+    };
+    for (const auto &entry : item.object()) {
+        if (isParagraphStructuralKey(entry.first)) continue;
+        if (!entry.second.isArray() && !entry.second.isString()) continue;
+        storeParagraphs(entry.first, parseParagraphValue(entry.second));
+    }
+    for (const char *field : {"translations", "localizations"}) {
+        const Json &all = item.get(field);
+        if (!all.isObject()) continue;
+        for (const auto &entry : all.object()) {
+            const std::string code = normalizeLanguageKey(entry.first);
+            if (code.empty() || code == "ar") continue;
+            const Json &value = entry.second;
+            if (value.isArray() || value.isString()) {
+                storeParagraphs(code, parseParagraphValue(value));
+            } else if (value.isObject()) {
+                for (const char *paragraphField :
+                     {"paragraphs", "text", "body", "russian"}) {
+                    const Json &paragraphs = value.get(paragraphField);
+                    if (!paragraphs.isArray() && !paragraphs.isString()) {
+                        continue;
+                    }
+                    std::vector<std::string> parsed =
+                        parseParagraphValue(paragraphs);
+                    if (!parsed.empty()) {
+                        storeParagraphs(code, std::move(parsed));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 bool parseBookInfo(const Json &item, BookInfo &out) {
     if (!item.isObject()) return false;
     out.number = item.get("number").asInt();
@@ -20,6 +183,8 @@ bool parseBookInfo(const Json &item, BookInfo &out) {
     out.title = item.get("title").asString();
     out.arabicTitle = item.get("arabicTitle").asString();
     out.description = item.get("description").asString();
+    parseMetadataTranslations(item, &out.localizedTitles,
+                              &out.localizedDescriptions);
     out.sectionCount = item.get("sectionCount").asInt();
     out.hadithCount = item.get("hadithCount").asInt();
     return out.number >= 1 && out.number <= HadithData::bookCount()
@@ -32,6 +197,7 @@ bool parseSectionInfo(const Json &item, SectionInfo &out) {
     out.number = item.get("number").asInt();
     out.title = item.get("title").asString();
     out.arabicTitle = item.get("arabicTitle").asString();
+    parseMetadataTranslations(item, &out.localizedTitles, nullptr);
     out.depth = item.get("depth").asInt();
     out.hadithCount = item.get("hadithCount").asInt();
     out.firstHadith = item.get("firstHadith").asInt();
@@ -57,6 +223,7 @@ bool parseSection(const Json &sectionJson, Section &section) {
     section.number = sectionJson.get("number").asInt();
     section.title = sectionJson.get("title").asString();
     section.arabicTitle = sectionJson.get("arabicTitle").asString();
+    parseMetadataTranslations(sectionJson, &section.localizedTitles, nullptr);
     section.depth = sectionJson.get("depth").asInt();
     if (section.number < 1) return false;
     const Json &hadiths = sectionJson.get("hadiths");
@@ -69,8 +236,10 @@ bool parseSection(const Json &sectionJson, Section &section) {
             hadith.title = hadithJson.get("title").asString();
             hadith.arabicTitle = hadithJson.get("arabicTitle").asString();
             hadith.description = hadithJson.get("description").asString();
+            parseMetadataTranslations(hadithJson, &hadith.localizedTitles,
+                                      &hadith.localizedDescriptions);
             hadith.arabic = parseParagraphs(hadithJson.get("arabic"));
-            hadith.russian = parseParagraphs(hadithJson.get("russian"));
+            parseHadithTranslations(hadithJson, hadith);
             if (hadith.n < 1) continue;
             section.hadiths.push_back(std::move(hadith));
         }
@@ -79,6 +248,74 @@ bool parseSection(const Json &sectionJson, Section &section) {
 }
 
 }  // namespace
+
+const std::string &localizedString(
+    const std::string &base,
+    const std::map<std::string, std::string> &translations,
+    const std::string &language) {
+    const std::string code = normalizeLanguageKey(language);
+    if (!code.empty() && code != "ru" && code != "ar") {
+        auto it = translations.find(code);
+        if (it != translations.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
+    return base;
+}
+
+const std::vector<std::string> &localizedParagraphs(
+    const std::vector<std::string> &base,
+    const std::map<std::string, std::vector<std::string>> &translations,
+    const std::string &language) {
+    const std::string code = normalizeLanguageKey(language);
+    if (!code.empty() && code != "ru" && code != "ar") {
+        auto it = translations.find(code);
+        if (it != translations.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
+    return base;
+}
+
+const std::string &BookInfo::titleFor(const std::string &language) const {
+    return localizedString(title, localizedTitles, language);
+}
+
+const std::string &BookInfo::descriptionFor(
+    const std::string &language) const {
+    return localizedString(description, localizedDescriptions, language);
+}
+
+const std::string &SectionInfo::titleFor(const std::string &language) const {
+    return localizedString(title, localizedTitles, language);
+}
+
+const std::string &Hadith::titleFor(const std::string &language) const {
+    return localizedString(title, localizedTitles, language);
+}
+
+const std::string &Hadith::descriptionFor(
+    const std::string &language) const {
+    return localizedString(description, localizedDescriptions, language);
+}
+
+const std::vector<std::string> &Hadith::paragraphsFor(
+    const std::string &language) const {
+    return localizedParagraphs(russian, translations, language);
+}
+
+const std::string &Section::titleFor(const std::string &language) const {
+    return localizedString(title, localizedTitles, language);
+}
+
+const std::string &Book::titleFor(const std::string &language) const {
+    return localizedString(title, localizedTitles, language);
+}
+
+const std::string &Book::descriptionFor(
+    const std::string &language) const {
+    return localizedString(description, localizedDescriptions, language);
+}
 
 bool loadResourceBytes(HMODULE module, int resourceId, std::vector<unsigned char> &out) {
     if (!module) module = GetModuleHandleW(nullptr);
@@ -236,6 +473,8 @@ bool HadithData::parseBookJson(const std::string &json, Book &out,
     out.title = root.get("title").asString();
     out.arabicTitle = root.get("arabicTitle").asString();
     out.description = root.get("description").asString();
+    parseMetadataTranslations(root, &out.localizedTitles,
+                              &out.localizedDescriptions);
     const Json &sections = root.get("sections");
     if (!sections.isArray()) {
         if (error) *error = "book sections missing";
@@ -358,6 +597,7 @@ bool HadithData::loadSection(int book, int number, Section &out,
         if (chunkIndex == 0) {
             out.title = part.title;
             out.arabicTitle = part.arabicTitle;
+            out.localizedTitles = part.localizedTitles;
             out.depth = part.depth;
         }
         out.hadiths.insert(out.hadiths.end(),
@@ -393,6 +633,8 @@ bool HadithData::loadBook(int number, Book &out, std::string *error) const {
     out.title = info->title;
     out.arabicTitle = info->arabicTitle;
     out.description = info->description;
+    out.localizedTitles = info->localizedTitles;
+    out.localizedDescriptions = info->localizedDescriptions;
     out.sections.reserve(static_cast<size_t>(std::max(0, info->sectionCount)));
     for (const SectionInfo &sectionInfo : m_sections) {
         if (sectionInfo.book != number) continue;

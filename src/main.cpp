@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "hadith.h"
+#include "localize.h"
 #include "render.h"
 #include "resource.h"
 #include "settings.h"
@@ -10,6 +11,16 @@
 #include <string>
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    const std::wstring dataDir = dataDirectory();
+    const std::wstring settingsPath = dataDir + L"\\settings.json";
+
+    AppSettings settings;
+    settings.load(settingsPath);
+    settings.clamp();
+    setUiLanguage(settings.language);
+
+    const std::wstring appTitle = tr(L"Иснад", L"Isnad");
+
     HANDLE mutex =
         CreateMutexW(nullptr, FALSE, L"Local\\IsnadSingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -28,8 +39,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             else ShowWindow(existing, SW_SHOW);
             SetForegroundWindow(existing);
         } else {
-            MessageBoxW(nullptr, L"Иснад уже запущен.",
-                        L"Иснад", MB_OK | MB_ICONINFORMATION);
+            const std::wstring message =
+                tr(L"Иснад уже запущен.", L"Isnad is already running.");
+            MessageBoxW(nullptr, message.c_str(), appTitle.c_str(),
+                        MB_OK | MB_ICONINFORMATION);
         }
         CloseHandle(mutex);
         return 0;
@@ -43,38 +56,41 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     InitCommonControlsEx(&controls);
 
     if (!loadRichEditLibrary()) {
-        MessageBoxW(nullptr,
-                    L"Не удалось загрузить системный компонент RichEdit "
-                    L"(Msftedit.dll / Riched20.dll).\n\n"
-                    L"Установите обновление Windows или переустановите "
-                    L"программу.",
-                    L"Иснад", MB_OK | MB_ICONERROR);
+        const std::wstring message = tr(
+            L"Не удалось загрузить системный компонент RichEdit "
+            L"(Msftedit.dll / Riched20.dll).\n\n"
+            L"Установите обновление Windows или переустановите "
+            L"программу.",
+            L"Could not load the system RichEdit component "
+            L"(Msftedit.dll / Riched20.dll).\n\n"
+            L"Install a Windows update or reinstall the program.");
+        MessageBoxW(nullptr, message.c_str(), appTitle.c_str(),
+                    MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }
 
-    const std::wstring dataDir = dataDirectory();
-    const std::wstring settingsPath = dataDir + L"\\settings.json";
-
-    AppSettings settings;
-    settings.load(settingsPath);
-    settings.clamp();
-
     HadithData data;
     if (!data.loadFromResources(GetModuleHandleW(nullptr))) {
-        MessageBoxW(nullptr,
-                    L"Не удалось загрузить встроенные данные сборников "
-                    L"хадисов.\n\n"
-                    L"Файл программы повреждён — скачайте его заново.",
-                    L"Иснад", MB_OK | MB_ICONERROR);
+        const std::wstring message = tr(
+            L"Не удалось загрузить встроенные данные сборников "
+            L"хадисов.\n\n"
+            L"Файл программы повреждён — скачайте его заново.",
+            L"Could not load the built-in hadith collection data.\n\n"
+            L"The program file is damaged — download it again.");
+        MessageBoxW(nullptr, message.c_str(), appTitle.c_str(),
+                    MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }
 
     MainWindow window(instance, &settings, &data, settingsPath);
     if (!window.create(showCommand)) {
-        MessageBoxW(nullptr, L"Не удалось создать главное окно программы.",
-                    L"Иснад", MB_OK | MB_ICONERROR);
+        const std::wstring message = tr(
+            L"Не удалось создать главное окно программы.",
+            L"Could not create the main program window.");
+        MessageBoxW(nullptr, message.c_str(), appTitle.c_str(),
+                    MB_OK | MB_ICONERROR);
         if (mutex) CloseHandle(mutex);
         return 1;
     }

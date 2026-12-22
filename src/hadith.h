@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -9,14 +10,28 @@
 #endif
 #include <windows.h>
 
+// Content translation convention:
+//   Russian remains the base fallback in the existing `title`,
+//   `description`, `russian` and `arabicTitle` fields. Additional interface
+//   translations may be supplied in language-keyed maps:
+//     "titles": {"en": "..."}, "descriptions": {"en": "..."}
+//   or inside "translations": {"en": {"title": "...", "paragraphs": [...]}}
+//   as well as the shorthand "english": ["paragraph", ...] / "englishTitle".
+//   Language keys such as "en"/"english", "ru"/"russian" are normalized to
+//   short codes ("en", "ru"). Missing translations fall back to Russian.
 struct BookInfo {
     int number = 0;
     std::string id;
     std::string title;
     std::string arabicTitle;
     std::string description;
+    std::map<std::string, std::string> localizedTitles;
+    std::map<std::string, std::string> localizedDescriptions;
     int sectionCount = 0;
     int hadithCount = 0;
+
+    const std::string &titleFor(const std::string &language) const;
+    const std::string &descriptionFor(const std::string &language) const;
 };
 
 struct SectionInfo {
@@ -24,12 +39,15 @@ struct SectionInfo {
     int number = 0;
     std::string title;
     std::string arabicTitle;
+    std::map<std::string, std::string> localizedTitles;
     int depth = 0;
     int hadithCount = 0;
     int firstHadith = 0;
     int lastHadith = 0;
     int firstChunk = 0;
     int chunkCount = 0;
+
+    const std::string &titleFor(const std::string &language) const;
 };
 
 struct Hadith {
@@ -39,14 +57,25 @@ struct Hadith {
     std::string description;
     std::vector<std::string> arabic;
     std::vector<std::string> russian;
+    std::map<std::string, std::string> localizedTitles;
+    std::map<std::string, std::string> localizedDescriptions;
+    std::map<std::string, std::vector<std::string>> translations;
+
+    const std::string &titleFor(const std::string &language) const;
+    const std::string &descriptionFor(const std::string &language) const;
+    const std::vector<std::string> &paragraphsFor(
+        const std::string &language) const;
 };
 
 struct Section {
     int number = 0;
     std::string title;
     std::string arabicTitle;
+    std::map<std::string, std::string> localizedTitles;
     int depth = 0;
     std::vector<Hadith> hadiths;
+
+    const std::string &titleFor(const std::string &language) const;
 };
 
 struct Book {
@@ -55,8 +84,22 @@ struct Book {
     std::string title;
     std::string arabicTitle;
     std::string description;
+    std::map<std::string, std::string> localizedTitles;
+    std::map<std::string, std::string> localizedDescriptions;
     std::vector<Section> sections;
+
+    const std::string &titleFor(const std::string &language) const;
+    const std::string &descriptionFor(const std::string &language) const;
 };
+
+const std::string &localizedString(
+    const std::string &base,
+    const std::map<std::string, std::string> &translations,
+    const std::string &language);
+const std::vector<std::string> &localizedParagraphs(
+    const std::vector<std::string> &base,
+    const std::map<std::string, std::vector<std::string>> &translations,
+    const std::string &language);
 
 // Resource helpers (also used by SearchEngine).
 bool loadResourceBytes(HMODULE module, int resourceId, std::vector<unsigned char> &out);

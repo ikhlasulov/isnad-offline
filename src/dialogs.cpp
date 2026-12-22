@@ -1,5 +1,6 @@
 #include "dialogs.h"
 
+#include "localize.h"
 #include "render.h"
 #include "resource.h"
 #include "util.h"
@@ -69,9 +70,22 @@ std::wstring toCrLf(const std::wstring &text) {
     return out;
 }
 
-std::wstring bookLabel(const BookInfo &info) {
-    std::wstring label = std::to_wstring(info.number) + L". " + wide(info.title);
+std::string contentLanguage(const DialogHost &host) {
+    return host.settings ? host.settings->contentLanguage : std::string("ru");
+}
+
+std::wstring bookLabel(const BookInfo &info, const std::string &language) {
+    std::wstring label =
+        std::to_wstring(info.number) + L". " + wide(info.titleFor(language));
     return label;
+}
+
+void localizeCaption(HWND dlg, const wchar_t *ru, const wchar_t *en) {
+    SetWindowTextW(dlg, tr(ru, en).c_str());
+}
+
+void localizeItem(HWND dlg, int id, const wchar_t *ru, const wchar_t *en) {
+    SetDlgItemTextW(dlg, id, tr(ru, en).c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -96,7 +110,8 @@ void gotoUpdateRange(HWND dlg, GotoContext *ctx, bool clampValue) {
     HWND edit = GetDlgItem(dlg, IDC_GOTO_HADITH);
     HWND spin = GetDlgItem(dlg, IDC_GOTO_HADITH_SPIN);
     SendMessageW(spin, UDM_SETRANGE32, 1, static_cast<LPARAM>(maxHadith));
-    const std::wstring hint = L"от 1 до " + std::to_wstring(maxHadith);
+    const std::wstring hint =
+        tr(L"от 1 до ", L"1 to ") + std::to_wstring(maxHadith);
     SetDlgItemTextW(dlg, IDC_GOTO_HINT, hint.c_str());
     if (clampValue) {
         BOOL ok = FALSE;
@@ -119,11 +134,17 @@ INT_PTR CALLBACK gotoProc(HWND dlg, UINT message, WPARAM wParam,
         SetWindowLongPtrW(dlg, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
+        localizeCaption(dlg, L"Перейти к хадису", L"Go to hadith");
+        localizeItem(dlg, IDC_GOTO_BOOK_LABEL, L"&Сборник:", L"&Collection:");
+        localizeItem(dlg, IDC_GOTO_HADITH_LABEL, L"&Хадис:", L"&Hadith:");
+        localizeItem(dlg, IDOK, L"ОК", L"OK");
+        localizeItem(dlg, IDCANCEL, L"Отмена", L"Cancel");
         HWND combo = GetDlgItem(dlg, IDC_GOTO_BOOK);
         std::vector<std::wstring> books;
         if (ctx->host->data) {
+            const std::string language = contentLanguage(*ctx->host);
             for (const BookInfo &info : ctx->host->data->books()) {
-                books.push_back(bookLabel(info));
+                books.push_back(bookLabel(info, language));
             }
         }
         fillCombo(combo, books, ctx->currentBook - 1);
@@ -167,9 +188,14 @@ INT_PTR CALLBACK gotoProc(HWND dlg, UINT message, WPARAM wParam,
             int hadith = 0;
             if (!parseBoundedInt(dlg, IDC_GOTO_HADITH, 1, maxHadith,
                                  hadith)) {
-                const std::wstring text = L"Укажите номер хадиса от 1 до "
-                    + std::to_wstring(maxHadith) + L".";
-                MessageBoxW(dlg, text.c_str(), L"Перейти к хадису",
+                const std::wstring text =
+                    tr(L"Укажите номер хадиса от 1 до ",
+                       L"Enter a hadith number from 1 to ")
+                    + std::to_wstring(maxHadith)
+                    + tr(L".", L".");
+                const std::wstring title =
+                    tr(L"Перейти к хадису", L"Go to hadith");
+                MessageBoxW(dlg, text.c_str(), title.c_str(),
                             MB_OK | MB_ICONWARNING);
                 HWND edit = GetDlgItem(dlg, IDC_GOTO_HADITH);
                 SendMessageW(edit, EM_SETSEL, 0, -1);
@@ -226,6 +252,29 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
         SetWindowLongPtrW(dlg, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
+        localizeCaption(dlg, L"Настройки", L"Settings");
+        localizeItem(dlg, IDC_SET_READING_GROUP, L"Чтение", L"Reading");
+        localizeItem(dlg, IDC_SET_LAYERS_LABEL, L"Пока&зывать:", L"&Show:");
+        localizeItem(dlg, IDC_SET_SHOW_ARABIC, L"&Арабский", L"&Arabic");
+        localizeItem(dlg, IDC_SET_SHOW_TRANSLATION, L"Пе&ревод",
+                     L"&Translation");
+        localizeItem(dlg, IDC_SET_OPEN_LAST,
+                     L"&Открывать последнюю сохранённую позицию",
+                     L"&Open last saved position");
+        localizeItem(dlg, IDC_SET_FONTS_GROUP, L"Шрифты", L"Fonts");
+        localizeItem(dlg, IDC_SET_ARABIC_SIZE_LABEL,
+                     L"Размер &арабского текста, пт (18–40):",
+                     L"&Arabic text size, pt (18–40):");
+        localizeItem(dlg, IDC_SET_TRANS_SIZE_LABEL,
+                     L"Размер &текста перевода, пт (9–16):",
+                     L"&Translation text size, pt (9–16):");
+        localizeItem(dlg, IDC_SET_LANGUAGE_LABEL, L"&Язык:", L"&Language:");
+        localizeItem(dlg, IDOK, L"ОК", L"OK");
+        localizeItem(dlg, IDCANCEL, L"Отмена", L"Cancel");
+        HWND language = GetDlgItem(dlg, IDC_SET_LANGUAGE);
+        fillCombo(language,
+                  {L"Русский", L"English"},
+                  ctx->host->settings->language == "en" ? 1 : 0);
         ctx->draft = *ctx->host->settings;
         CheckDlgButton(dlg, IDC_SET_SHOW_ARABIC,
                        ctx->draft.showArabic ? BST_CHECKED : BST_UNCHECKED);
@@ -257,10 +306,14 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
             const bool transOk =
                 parseBoundedInt(dlg, IDC_SET_TRANS_SIZE, 9, 16, transSize);
             if (!arabicOk || !transOk) {
-                MessageBoxW(dlg,
-                            L"Размер арабского текста должен быть от 18 до 40 пт,\n"
-                            L"размер текста перевода — от 9 до 16 пт.",
-                            L"Настройки", MB_OK | MB_ICONWARNING);
+                const std::wstring title = tr(L"Настройки", L"Settings");
+                const std::wstring message = tr(
+                    L"Размер арабского текста должен быть от 18 до 40 пт,\n"
+                    L"размер текста перевода — от 9 до 16 пт.",
+                    L"Arabic text size must be between 18 and 40 pt,\n"
+                    L"translation text size must be between 9 and 16 pt.");
+                MessageBoxW(dlg, message.c_str(), title.c_str(),
+                            MB_OK | MB_ICONWARNING);
                 HWND focus = GetDlgItem(
                     dlg, arabicOk ? IDC_SET_TRANS_SIZE : IDC_SET_ARABIC_SIZE);
                 SendMessageW(focus, EM_SETSEL, 0, -1);
@@ -273,10 +326,14 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
                 IsDlgButtonChecked(dlg, IDC_SET_SHOW_TRANSLATION)
                 == BST_CHECKED;
             if (!showArabic && !showTranslation) {
-                MessageBoxW(dlg,
-                            L"Включите хотя бы один слой отображения: "
-                            L"арабский или перевод.",
-                            L"Настройки", MB_OK | MB_ICONWARNING);
+                const std::wstring title = tr(L"Настройки", L"Settings");
+                const std::wstring message = tr(
+                    L"Включите хотя бы один слой отображения: "
+                    L"арабский или перевод.",
+                    L"Enable at least one display layer: "
+                    L"Arabic or translation.");
+                MessageBoxW(dlg, message.c_str(), title.c_str(),
+                            MB_OK | MB_ICONWARNING);
                 if (HWND first = GetDlgItem(dlg, IDC_SET_SHOW_ARABIC)) {
                     SetFocus(first);
                 }
@@ -289,8 +346,12 @@ INT_PTR CALLBACK settingsProc(HWND dlg, UINT message, WPARAM wParam,
             updated.translationSize = transSize;
             updated.openLastPosition =
                 IsDlgButtonChecked(dlg, IDC_SET_OPEN_LAST) == BST_CHECKED;
+            const int languageSel = static_cast<int>(SendMessageW(
+                GetDlgItem(dlg, IDC_SET_LANGUAGE), CB_GETCURSEL, 0, 0));
+            updated.language = languageSel == 1 ? "en" : "ru";
             updated.clamp();
             *ctx->host->settings = updated;
+            setUiLanguage(updated.language);
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -324,18 +385,22 @@ void setAboutBookText(HWND dlg, AboutBooksContext *ctx, int index) {
     const std::vector<BookInfo> &books = ctx->host->data->books();
     if (index < 0 || index >= static_cast<int>(books.size())) return;
     const BookInfo &info = books[static_cast<size_t>(index)];
+    const std::string language = contentLanguage(*ctx->host);
     std::wstring text;
-    text += wide(info.title);
+    text += wide(info.titleFor(language));
     if (!info.arabicTitle.empty()) {
         text += L"\r\n";
         text += sanitizeArabicText(wide(info.arabicTitle));
     }
     text += L"\r\n\r\n";
-    text += toCrLf(sanitizeTranslationText(wide(info.description)));
+    text += toCrLf(sanitizeTranslationText(
+        wide(info.descriptionFor(language)), language));
     text += L"\r\n\r\n";
-    text += L"Разделов: " + std::to_wstring(info.sectionCount)
-        + L"\r\nХадисов: " + std::to_wstring(info.hadithCount)
-        + L"\r\nИсточник: isnad.link";
+    text += tr(L"Разделов: ", L"Sections: ")
+        + std::to_wstring(info.sectionCount)
+        + L"\r\n" + tr(L"Хадисов: ", L"Hadiths: ")
+        + std::to_wstring(info.hadithCount)
+        + L"\r\n" + tr(L"Источник: ", L"Source: ") + L"isnad.link";
     SetWindowTextW(ctx->textEdit, text.c_str());
     SendMessageW(ctx->textEdit, EM_SETSEL, 0, 0);
     SendMessageW(ctx->textEdit, WM_VSCROLL, SB_TOP, 0);
@@ -361,6 +426,10 @@ INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
         SetWindowLongPtrW(dlg, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
+        localizeCaption(dlg, L"О сборниках", L"About collections");
+        localizeItem(dlg, IDC_ABOUT_BOOKS_LABEL, L"&Сборник:",
+                     L"&Collection:");
+        localizeItem(dlg, IDCANCEL, L"Закрыть", L"Close");
         ctx->textEdit = GetDlgItem(dlg, IDC_ABOUT_BOOKS_TEXT);
         if (ctx->textEdit) {
             LONG_PTR exStyle = GetWindowLongPtrW(ctx->textEdit, GWL_EXSTYLE);
@@ -385,7 +454,9 @@ INT_PTR CALLBACK aboutBooksProc(HWND dlg, UINT message, WPARAM wParam,
             }
         }
         HWND combo = GetDlgItem(dlg, IDC_ABOUT_BOOKS_COMBO);
-        fillCombo(combo, bookTitles(*ctx->host->data), 0);
+        fillCombo(combo,
+                  bookTitles(*ctx->host->data, contentLanguage(*ctx->host)),
+                  0);
         setAboutBookText(dlg, ctx, 0);
         return TRUE;
     }
@@ -436,6 +507,9 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
         SetWindowLongPtrW(dlg, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(ctx));
         applyDialogIcon(dlg);
+        localizeCaption(dlg, L"О программе Иснад", L"About Isnad");
+        localizeItem(dlg, IDC_ABOUT_TITLE, L"Иснад", L"Isnad");
+        localizeItem(dlg, IDOK, L"ОК", L"OK");
         if (HWND icon = GetDlgItem(dlg, IDC_ABOUT_ICON)) {
             HINSTANCE instance = reinterpret_cast<HINSTANCE>(
                 GetWindowLongPtrW(dlg, GWLP_HINSTANCE));
@@ -449,16 +523,26 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
             }
         }
         const std::wstring text =
-            std::wstring(L"Версия ") + APP_VERSION + L"\r\n\r\n"
-            L"Офлайн-читалка сборников хадисов на русском и арабском "
-            L"языках.\r\n\r\n"
-            L"Источник текстов: isnad.link — 9 сборников хадисов "
-            L"(Аль-Арба‘уна ан-Нававиййа, Рийад ас-салихин, Сахих "
-            L"аль-Бухари, Сахих Муслим, Сунан Аби Дауд, Сунан ат-Тирмизи, "
-            L"Сунан ан-Насаи, Сунан Ибн Маджах, Сильсиля аль-ахадис "
-            L"ас-сахиха).\r\n\r\n"
-            L"Шрифт арабского текста: системный Tahoma.\r\n\r\n"
-            L"Программа работает без интернета и не собирает данные.";
+            tr(L"Версия ", L"Version ") + APP_VERSION + L"\r\n\r\n"
+            + tr(
+                L"Офлайн-читалка сборников хадисов на русском и арабском "
+                L"языках.\r\n\r\n"
+                L"Источник текстов: isnad.link — 9 сборников хадисов "
+                L"(Аль-Арба‘уна ан-Нававиййа, Рийад ас-салихин, Сахих "
+                L"аль-Бухари, Сахих Муслим, Сунан Аби Дауд, Сунан "
+                L"ат-Тирмизи, Сунан ан-Насаи, Сунан Ибн Маджах, Сильсиля "
+                L"аль-ахадис ас-сахиха).\r\n\r\n"
+                L"Шрифт арабского текста: системный Tahoma.\r\n\r\n"
+                L"Программа работает без интернета и не собирает данные.",
+                L"Offline hadith collection reader in Russian and Arabic."
+                L"\r\n\r\n"
+                L"Text source: isnad.link — 9 hadith collections "
+                L"(Al-Arba'un an-Nawawiyya, Riyad as-Salihin, Sahih "
+                L"al-Bukhari, Sahih Muslim, Sunan Abi Dawud, Sunan "
+                L"at-Tirmidhi, Sunan an-Nasa'i, Sunan Ibn Majah, Silsilat "
+                L"al-Ahadith as-Sahiha).\r\n\r\n"
+                L"Arabic text font: system Tahoma.\r\n\r\n"
+                L"The program works offline and does not collect data.");
         SetDlgItemTextW(dlg, IDC_ABOUT_TEXT, text.c_str());
         HFONT baseFont = reinterpret_cast<HFONT>(SendMessageW(
             GetDlgItem(dlg, IDOK), WM_GETFONT, 0, 0));
@@ -502,10 +586,11 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT message, WPARAM wParam,
 
 }  // namespace
 
-std::vector<std::wstring> bookTitles(const HadithData &data) {
+std::vector<std::wstring> bookTitles(const HadithData &data,
+                                     const std::string &language) {
     std::vector<std::wstring> titles;
     for (const BookInfo &info : data.books()) {
-        titles.push_back(bookLabel(info));
+        titles.push_back(bookLabel(info, language));
     }
     return titles;
 }

@@ -11,6 +11,12 @@ struct AppSettings {
     int translationSize = 11;
     bool openLastPosition = true;
 
+    // Interface language: "ru" (default) or "en".
+    std::string language = "ru";
+    // Preferred translation language for hadith content; Russian is the
+    // fallback when a translation is missing.
+    std::string contentLanguage = "ru";
+
     int lastBook = 1;
     int lastSection = 1;
     int lastHadith = 1;

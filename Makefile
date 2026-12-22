@@ -12,7 +12,7 @@ BUILD ?= build
 DIST ?= dist
 COMMON_DIR ?= third_party/win32-common
 
-CORE_SRC := src/util.cpp src/settings.cpp src/hadith.cpp \
+CORE_SRC := src/localize.cpp src/util.cpp src/settings.cpp src/hadith.cpp \
 	src/search.cpp src/render.cpp
 COMMON_SRC := $(COMMON_DIR)/src/json.cpp $(COMMON_DIR)/src/atomic_file.cpp \
 	$(COMMON_DIR)/src/text_util.cpp $(COMMON_DIR)/src/search_text.cpp
@@ -29,7 +29,7 @@ MINIZ_OBJ := $(patsubst $(COMMON_DIR)/src/third_party/miniz/%.c,$(BUILD)/miniz_%
 TEST_CORE_OBJ := $(patsubst src/%.cpp,$(BUILD)/%.test.o,$(CORE_SRC)) $(COMMON_TEST_OBJ)
 
 GEN := build/gen/data.rc build/gen/data_ids.h
-VERSION_ARGS := --name "Иснад" --description "Isnad" --internal Isnad --exe Isnad.exe
+VERSION_ARGS := --name "Isnad" --description "Isnad" --internal Isnad --exe Isnad.exe
 
 .PHONY: all app dist test tests data clean
 

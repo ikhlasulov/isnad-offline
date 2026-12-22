@@ -143,13 +143,14 @@ def main() -> int:
             for slice_hadiths in slices:
                 chunk_index = total_chunks
                 total_chunks += 1
-                chunk_obj = {
-                    "number": section_number,
-                    "title": section.get("title", ""),
-                    "arabicTitle": section.get("arabicTitle", ""),
-                    "depth": section.get("depth", 0),
-                    "hadiths": slice_hadiths,
-                }
+                # Preserve any additional localized section metadata while
+                # replacing the hadith list with the chunk slice.
+                chunk_obj = dict(section)
+                chunk_obj["number"] = section_number
+                chunk_obj["title"] = section.get("title", "")
+                chunk_obj["arabicTitle"] = section.get("arabicTitle", "")
+                chunk_obj["depth"] = section.get("depth", 0)
+                chunk_obj["hadiths"] = slice_hadiths
                 chunk_bytes = json_bytes(chunk_obj)
                 chunk_dst = GEN / f"chunk_{chunk_index:04d}.json.z"
                 chunk_packed = compress_bytes(chunk_bytes, chunk_dst)

@@ -53,6 +53,8 @@ struct RenderOptions {
     int wrapWidth = 0;
     std::wstring systemFace = L"Segoe UI";
     std::wstring arabicFace = L"Tahoma";
+    // Translation language code; missing translations fall back to Russian.
+    std::string translationLanguage = "ru";
 };
 
 struct RenderDocument {
@@ -72,7 +74,8 @@ const wchar_t *richEditClassName();
 
 // Replaces characters that Tahoma cannot render with readable equivalents.
 std::wstring sanitizeArabicText(const std::wstring &text);
-std::wstring sanitizeTranslationText(const std::wstring &text);
+std::wstring sanitizeTranslationText(const std::wstring &text,
+                                     const std::string &language = "ru");
 
 RenderDocument buildRenderDocument(const Section &section,
                                    const RenderOptions &options);

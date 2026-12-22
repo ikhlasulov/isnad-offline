@@ -23,7 +23,8 @@ struct GotoRequest {
     int hadith = 1;
 };
 
-std::vector<std::wstring> bookTitles(const HadithData &data);
+std::vector<std::wstring> bookTitles(const HadithData &data,
+                                       const std::string &language = "ru");
 
 bool showGotoDialog(const DialogHost &host, int currentBook, int currentHadith,
                     GotoRequest &out);

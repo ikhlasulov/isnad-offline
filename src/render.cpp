@@ -1,5 +1,6 @@
 #include "render.h"
 
+#include "localize.h"
 #include "search.h"
 #include "util.h"
 
@@ -396,6 +397,22 @@ const wchar_t kSalawatRu[] =
     L"\u0431\u043B\u0430\u0433\u043E\u0441\u043B\u043E"
     L"\u0432\u0435\u043D\u0438\u0435 \u0410\u043B\u043B"
     L"\u0430\u0445\u0430";
+const wchar_t kSalawatEn[] =
+    L"peace and blessings of Allah be upon him";
+
+bool isEnglishLanguage(const std::string &language) {
+    std::string lower;
+    lower.reserve(language.size());
+    for (unsigned char c : language) {
+        if (c >= 'A' && c <= 'Z') {
+            lower.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            lower.push_back(static_cast<char>(c));
+        }
+    }
+    return lower == "en" || lower == "english"
+        || lower.rfind("en-", 0) == 0 || lower.rfind("en_", 0) == 0;
+}
 
 bool isOpenBeforeSalawat(wchar_t ch) {
     const std::wstring opens = L"([{\u00AB\u2039\u201E\u201C\"'";
@@ -428,7 +445,8 @@ bool isSalawatSpace(wchar_t ch) {
     return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n';
 }
 
-std::wstring applySalawatPunctuation(const std::wstring &text) {
+std::wstring applySalawatPunctuation(const std::wstring &text,
+                                    const std::wstring &salawat) {
     const wchar_t token = L'\x01';
     if (text.find(token) == std::wstring::npos) return text;
     std::vector<std::wstring> segments;
@@ -464,7 +482,7 @@ std::wstring applySalawatPunctuation(const std::wstring &text) {
         } else {
             out = left;
         }
-        out += kSalawatRu;
+        out += salawat;
         if (addTrail) {
             out.push_back(L',');
             if (!seg.empty() && !isSalawatSpace(seg[0])) out.push_back(L' ');
@@ -500,15 +518,21 @@ std::wstring applySalawatPunctuation(const std::wstring &text) {
 
 }  // namespace
 
-std::wstring sanitizeTranslationText(const std::wstring &text) {
+std::wstring sanitizeTranslationText(const std::wstring &text,
+                                     const std::string &language) {
+    const bool english = isEnglishLanguage(language);
+    const std::wstring salawat = english ? kSalawatEn : kSalawatRu;
+    const std::wstring majesty = english
+        ? L"Glorious is His Majesty"
+        : L"\u0432\u0435\u043B\u0438\u043A \u0415\u0433\u043E "
+          L"\u0432\u0435\u043B\u0438\u0447\u0438\u0435";
     std::wstring out;
     out.reserve(text.size() + 32);
     for (wchar_t ch : text) {
         switch (ch) {
         case 0xFDFA: out.push_back(L'\x01'); break;
         case 0xFDFB:
-            out += L"\u0432\u0435\u043B\u0438\u043A \u0415\u0433\u043E "
-                   L"\u0432\u0435\u043B\u0438\u0447\u0438\u0435";
+            out += majesty;
             break;
         case 0x00A0: out.push_back(L' '); break;
         default:
@@ -523,7 +547,8 @@ std::wstring sanitizeTranslationText(const std::wstring &text) {
             break;
         }
     }
-    return normalizeDisplayBrackets(applySalawatPunctuation(out), false);
+    return normalizeDisplayBrackets(applySalawatPunctuation(out, salawat),
+                                    false);
 }
 
 bool loadRichEditLibrary() {
@@ -650,13 +675,17 @@ RenderDocument buildRenderDocument(const Section &section,
     RenderDocument doc;
     const bool showArabic = options.showArabic;
     const bool showTranslation = options.showTranslation;
+    const std::string translationLanguage =
+        options.translationLanguage.empty() ? std::string("ru")
+                                            : options.translationLanguage;
 
     for (const Hadith &hadith : section.hadiths) {
         const int hadithStart = static_cast<int>(doc.text.size());
 
-        const std::wstring cleanTitle =
-            sanitizeTranslationText(wide(hadith.title));
-        std::wstring header = L"Хадис " + std::to_wstring(hadith.n);
+        const std::wstring cleanTitle = sanitizeTranslationText(
+            wide(hadith.titleFor(translationLanguage)), translationLanguage);
+        std::wstring header = tr(L"Хадис ", L"Hadith ")
+            + std::to_wstring(hadith.n);
         if (!cleanTitle.empty()) {
             header += L" — " + cleanTitle;
         }
@@ -679,9 +708,11 @@ RenderDocument buildRenderDocument(const Section &section,
         }
         if (showTranslation) {
             bool firstRussian = true;
-            for (const std::string &paragraph : hadith.russian) {
-                const std::wstring text =
-                    sanitizeTranslationText(wide(paragraph));
+            const std::vector<std::string> &paragraphs =
+                hadith.paragraphsFor(translationLanguage);
+            for (const std::string &paragraph : paragraphs) {
+                const std::wstring text = sanitizeTranslationText(
+                    wide(paragraph), translationLanguage);
                 if (firstRussian && !cleanTitle.empty()
                     && text == cleanTitle) {
                     firstRussian = false;
@@ -700,7 +731,11 @@ RenderDocument buildRenderDocument(const Section &section,
         doc.hadiths.push_back(range);
     }
     if (doc.paragraphs.empty()) {
-        appendTranslationParagraph(doc, L"В этом разделе нет хадисов. Выберите другой раздел.");
+        appendTranslationParagraph(
+            doc,
+            tr(L"В этом разделе нет хадисов. Выберите другой раздел.",
+               L"There are no hadiths in this section. Choose another "
+               L"section."));
     }
     return doc;
 }

@@ -1,4 +1,4 @@
-﻿#define MyAppName "Иснад"
+﻿#define MyAppName "Isnad"
 #include "..\build\gen\version.iss"
 #define MyAppPublisher "Ikhlasulov"
 #define MyAppURL "https://github.com/ikhlasulov/isnad-offline"
@@ -40,8 +40,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\Isnad.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

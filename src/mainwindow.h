@@ -48,6 +48,9 @@ private:
     LRESULT handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT handleNotify(LPARAM lParam);
 
+    HMENU buildMenu() const;
+    void applyLocalization();
+    std::string contentLanguage() const;
     void createControls();
     HWND createReaderWindow(const RECT &rect, bool visible);
     void applyRenderDocument(const RenderDocument &doc,
@@ -98,7 +101,7 @@ private:
     void showGotoDialog();
     void showSettingsDialog();
     void setLayers(bool arabic, bool translation);
-    void runSearchExample(const wchar_t *query);
+    void runSearchExample(const std::wstring &query);
     void doSearch();
     void cancelSearch();
     void finishSearch(SearchJob *job);

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="README/logo.png" alt="Иснад" width="160"/>
+  <img src="README/logo.png" alt="Isnad" width="160"/>
 </p>
 
-<h1 align="center">Иснад</h1>
+<h1 align="center">Isnad</h1>
 
 <p align="center">
   Offline reader of hadith collections for Windows XP SP3 and later.<br>
@@ -23,7 +23,7 @@
 
 ## Overview
 
-**Иснад** is a free, native Windows application for reading hadith
+**Isnad** is a free, native Windows application for reading hadith
 collections offline. Nine collections — 15,753 hadiths in 864 sections — are
 embedded in the executable in Arabic and Russian: Аль-Арба‘уна ан-Нававиййа,
 Рийад ас-салихин, Сахих аль-Бухари, Сахих Муслим, Сунан Аби Дауд, Сунан
@@ -36,7 +36,7 @@ system `Tahoma` font; no custom or embedded fonts are used. The application
 works without a network connection and does not collect any data.
 
 <p align="center">
-  <img src="README/main.png" alt="Иснад — reading view" width="900"/>
+  <img src="README/main.png" alt="Isnad — reading view" width="900"/>
 </p>
 
 ## Features
@@ -52,6 +52,11 @@ works without a network connection and does not collect any data.
 - **Reading layers**: Arabic and Russian can be enabled independently in any
   combination; at least one layer always stays on. Arabic size 18–40 pt,
   Russian size 9–16 pt.
+- **Interface language**: Russian (default) or English, selected in
+  `Вид → Настройки…` / `View → Settings…`. Menus, tabs, dialogs, status bar,
+  column headers, placeholders and messages are translated and update
+  dynamically without restarting. The window title and About dialog use the
+  localized brand name (`Иснад` / `Isnad`).
 - **Section tree**: sections are shown as a hierarchical `SysTreeView32`
   built from `SectionInfo.depth` (full titles, no forced clipping, with
   horizontal scrolling when needed), including empty sections; the filter
@@ -76,9 +81,10 @@ works without a network connection and does not collect any data.
   results area shows a hint and a standard `SysLink` with three example
   queries; the result count is shown only in the status bar.
 - **Go to hadith** (`Ctrl+G`) with book list and hadith range validation.
-- **Settings** and the last reading position are saved atomically to
-  `%APPDATA%\Isnad\settings.json`. The environment variable
-  `ISNAD_OFFLINE_DATA_DIR` overrides the directory for portable or test runs.
+- **Settings** (including interface language) and the last reading position
+  are saved atomically to `%APPDATA%\Isnad\settings.json`. The environment
+  variable `ISNAD_OFFLINE_DATA_DIR` overrides the directory for portable or
+  test runs.
 - **About collections** dialog with descriptions of all nine books.
 - **Native interface**: menu, `SysTabControl32` on the dialog face colour,
   `SysTreeView32`, `SysListView32`, `SysLink`, RichEdit, status bar and
@@ -106,7 +112,7 @@ works without a network connection and does not collect any data.
 
 ### Installer
 
-Download `Isnad-1.0.8-setup.exe` from
+Download `Isnad-1.0.9-setup.exe` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases) and run it.
 The standard wizard installs the application for all users:
 
@@ -120,12 +126,12 @@ installation folder contains `Isnad.exe` and the standard uninstaller
 
 ### Portable archive
 
-Download `Isnad-1.0.8-win32.zip` from
+Download `Isnad-1.0.9-win32.zip` from
 [Releases](https://github.com/ikhlasulov/isnad-offline/releases), extract it to
 any folder and run `Isnad.exe`:
 
 ```text
-Isnad-1.0.8-win32\
+Isnad-1.0.9-win32\
   Isnad.exe
   LICENSE
   THIRD_PARTY.md
@@ -181,7 +187,7 @@ from `installer/Isnad.iss`:
 ISCC.exe installer\Isnad.iss
 ```
 
-It produces `dist/Isnad-1.0.8-setup.exe`.
+It produces `dist/Isnad-1.0.9-setup.exe`.
 
 ## Testing
 
@@ -191,7 +197,7 @@ make test
 ./test-wine.sh
 ```
 
-Expected result: `47970 passed, 0 failed`. `./test-wine.sh` also launches the
+Expected result: `48019 passed, 0 failed`. `./test-wine.sh` also launches the
 application in Wine/Xvfb (with the classic Wine appearance: winecfg → Desktop
 Integration → No Theme) and writes `tests/out/` screenshots: reading, section
 tree filter, search empty state, search results, no results, highlight,
@@ -199,14 +205,22 @@ settings, go-to, about collections and about.
 
 ## Data
 
-- `%APPDATA%\Isnad\settings.json` — reading layers, font sizes, the last
-  reading position and the active tab.
+- `%APPDATA%\Isnad\settings.json` — reading layers, font sizes, interface
+  language (`language`: `ru`/`en`), translation language
+  (`content_language`: `ru`/`en`), the last reading position and the active
+  tab. Unknown or invalid values fall back to `ru`.
 - `ISNAD_OFFLINE_DATA_DIR` — optional override for portable or test runs.
 - Files are written atomically: a temporary file, `FlushFileBuffers`, then
   `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
 
 The texts are embedded in the executable; the application never modifies them
-and never reads another application's settings.
+and never reads another application's settings. Hadith content is not
+translated by the UI language: Russian remains the fallback translation, and
+additional language variants can be supplied in the data model as language
+mappings (`russian` is parsed as `ru`, `english` as `en`, plus `titles`,
+`descriptions` and `translations` objects keyed by language code or name)
+with automatic fallback to Russian. Lazy section chunks preserve these extra
+fields; search packs currently index Russian and Arabic.
 
 ## Project structure
 
@@ -219,6 +233,7 @@ src/
   hadith.*           embedded book/section/hadith loading
   search.*           Russian and Arabic search index and query matching
   settings.*         settings.json
+  localize.*         Russian/English UI localization helpers
   json.*             minimal JSON parser/serializer
   util.*             UTF-8/UTF-16, paths, atomic file writing
   app.rc, app.manifest, resource.h
@@ -247,7 +262,7 @@ See [THIRD_PARTY.md](THIRD_PARTY.md) for details.
 
 Copyright (C) 2026 Ikhlasulov.
 
-Иснад is free software: you can redistribute it and/or modify it
+Isnad is free software: you can redistribute it and/or modify it
 under the terms of the **GNU General Public License, version 3 or later**.
 See [LICENSE](LICENSE) for the full text. Third-party components are described
 in [THIRD_PARTY.md](THIRD_PARTY.md).

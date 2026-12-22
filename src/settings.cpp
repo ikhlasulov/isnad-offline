@@ -15,6 +15,8 @@ void AppSettings::clamp() {
     if (!showArabic && !showTranslation) showArabic = true;
     arabicSize = std::clamp(arabicSize, 18, 40);
     translationSize = std::clamp(translationSize, 9, 16);
+    if (language != "en") language = "ru";
+    if (contentLanguage != "en") contentLanguage = "ru";
     lastBook = std::clamp(lastBook, 1, HadithData::bookCount());
     lastSection = std::clamp(lastSection, 1, 10000);
     lastHadith = std::clamp(lastHadith, 1, 100000);
@@ -30,6 +32,9 @@ Json settingsToJson(const AppSettings &s) {
     root.set("arabic_size", s.arabicSize);
     root.set("translation_size", s.translationSize);
     root.set("open_last_position", s.openLastPosition);
+    root.set("language", s.language == "en" ? "en" : "ru");
+    root.set("content_language",
+             s.contentLanguage == "en" ? "en" : "ru");
     root.set("last_book", s.lastBook);
     root.set("last_section", s.lastSection);
     root.set("last_hadith", s.lastHadith);
@@ -57,6 +62,11 @@ void settingsFromJson(const Json &root, AppSettings &s) {
         s.translationSize = root.get("translation_size").asInt();
     if (root.get("open_last_position").isBool())
         s.openLastPosition = root.get("open_last_position").asBool();
+    if (root.get("language").isString())
+        s.language = root.get("language").asString() == "en" ? "en" : "ru";
+    if (root.get("content_language").isString())
+        s.contentLanguage =
+            root.get("content_language").asString() == "en" ? "en" : "ru";
     if (root.get("last_book").isNumber())
         s.lastBook = root.get("last_book").asInt();
     if (root.get("last_section").isNumber())

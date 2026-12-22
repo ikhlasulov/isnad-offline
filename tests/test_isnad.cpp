@@ -1,4 +1,5 @@
 #include "../src/hadith.h"
+#include "../src/localize.h"
 #include "json.h"
 #include "../src/render.h"
 #include "../src/search.h"
@@ -83,6 +84,8 @@ void testSettings() {
     CHECK(defaults.arabicSize == 26);
     CHECK(defaults.translationSize == 11);
     CHECK(defaults.openLastPosition);
+    CHECK(defaults.language == "ru");
+    CHECK(defaults.contentLanguage == "ru");
 
     AppSettings s;
     s.showArabic = true;
@@ -100,6 +103,8 @@ void testSettings() {
     s.windowH = 800;
     s.windowMaximized = true;
     s.activeTab = 1;
+    s.language = "en";
+    s.contentLanguage = "en";
 
     const Json json = settingsToJson(s);
     AppSettings loaded;
@@ -115,6 +120,8 @@ void testSettings() {
     CHECK(loaded.windowW == 1200 && loaded.windowH == 800);
     CHECK(loaded.windowMaximized);
     CHECK(loaded.activeTab == 1);
+    CHECK(loaded.language == "en");
+    CHECK(loaded.contentLanguage == "en");
 
     AppSettings clamped;
     clamped.showArabic = false;
@@ -125,6 +132,8 @@ void testSettings() {
     clamped.lastSection = 0;
     clamped.lastHadith = 0;
     clamped.activeTab = 9;
+    clamped.language = "de";
+    clamped.contentLanguage = "fr";
     clamped.clamp();
     CHECK(clamped.showArabic);
     CHECK(clamped.arabicSize == 40);
@@ -133,6 +142,8 @@ void testSettings() {
     CHECK(clamped.lastSection == 1);
     CHECK(clamped.lastHadith == 1);
     CHECK(clamped.activeTab == 1);
+    CHECK(clamped.language == "ru");
+    CHECK(clamped.contentLanguage == "ru");
 
     const std::wstring path = tempPath(L"settings.json");
     CHECK(s.save(path));
@@ -142,7 +153,22 @@ void testSettings() {
           && fromDisk.lastHadith == 345);
     CHECK(fromDisk.showArabic);
     CHECK(!fromDisk.showTranslation);
+    CHECK(fromDisk.language == "en");
+    CHECK(fromDisk.contentLanguage == "en");
     DeleteFileW(path.c_str());
+
+    const std::wstring langPath = tempPath(L"settings-language.json");
+    CHECK(writeFileAtomicUtf8(
+        langPath,
+        "{\"layout_version\":2,\"language\":\"klingon\","
+        "\"content_language\":\"xx\"}"));
+    AppSettings langConfig;
+    langConfig.language = "en";
+    langConfig.contentLanguage = "en";
+    CHECK(langConfig.load(langPath));
+    CHECK(langConfig.language == "ru");
+    CHECK(langConfig.contentLanguage == "ru");
+    DeleteFileW(langPath.c_str());
 
     // Incompatible or damaged configs are recreated with defaults.
     const std::wstring oldPath = tempPath(L"settings-old.json");
@@ -287,6 +313,102 @@ void testSearchNormalization() {
         CHECK(ranges[0].first == 0);
         CHECK(ranges[0].second >= 5);
     }
+}
+
+void testLocalization() {
+    setUiLanguage("ru");
+    CHECK(!uiEnglish());
+    CHECK(uiLanguageCode() == "ru");
+    CHECK(tr(L"Да", L"Yes") == L"Да");
+
+    setUiLanguage("en");
+    CHECK(uiEnglish());
+    CHECK(uiLanguageCode() == "en");
+    CHECK(tr(L"Да", L"Yes") == L"Yes");
+
+    setUiLanguage("fr");
+    CHECK(!uiEnglish());
+    CHECK(uiLanguageCode() == "ru");
+
+    setUiLanguage("ru");
+    CHECK(tr(L"Да", L"Yes") == L"Да");
+}
+
+void testContentTranslations() {
+    const std::string multi =
+        "{\"number\":1,\"id\":\"x\",\"title\":\"Книга\","
+        "\"titles\":{\"en\":\"Book\"},"
+        "\"description\":\"Описание\","
+        "\"englishDescription\":\"Description\","
+        "\"sections\":[{\"number\":1,\"title\":\"Раздел\","
+        "\"translations\":{\"en\":{\"title\":\"Section\"}},"
+        "\"depth\":0,\"hadiths\":["
+        "{\"n\":1,\"title\":\"Заголовок\","
+        "\"englishTitle\":\"Title\","
+        "\"russian\":[\"Русский текст\"],"
+        "\"english\":[\"English text\"],"
+        "\"arabic\":[\"نص\"]},"
+        "{\"n\":2,\"title\":\"Второй\","
+        "\"translations\":{\"english\":{\"title\":\"Second\","
+        "\"paragraphs\":[\"Second text\"]}},"
+        "\"russian\":[\"Второй текст\"]},"
+        "{\"n\":3,\"title\":\"Третий\","
+        "\"russian\":[\"Третий текст\"]}]}]}";
+    Book parsed;
+    std::string error;
+    CHECK(HadithData::parseBookJson(multi, parsed, &error));
+    CHECK(parsed.titleFor("ru") == "Книга");
+    CHECK(parsed.titleFor("en") == "Book");
+    CHECK(parsed.titleFor("fr") == "Книга");
+    CHECK(parsed.descriptionFor("en") == "Description");
+    CHECK(parsed.sections.size() == 1);
+    if (!parsed.sections.empty()) {
+        const Section &section = parsed.sections[0];
+        CHECK(section.titleFor("en") == "Section");
+        CHECK(section.titleFor("ru") == "Раздел");
+        CHECK(section.hadiths.size() == 3);
+        if (section.hadiths.size() == 3) {
+            const Hadith &first = section.hadiths[0];
+            CHECK(first.titleFor("en") == "Title");
+            CHECK(first.titleFor("ru") == "Заголовок");
+            CHECK(first.paragraphsFor("en").size() == 1);
+            if (!first.paragraphsFor("en").empty()) {
+                CHECK(first.paragraphsFor("en")[0] == "English text");
+            }
+            const Hadith &second = section.hadiths[1];
+            CHECK(second.titleFor("en") == "Second");
+            CHECK(second.paragraphsFor("en").size() == 1);
+            if (!second.paragraphsFor("en").empty()) {
+                CHECK(second.paragraphsFor("en")[0] == "Second text");
+            }
+            const Hadith &third = section.hadiths[2];
+            CHECK(third.titleFor("en") == "Третий");
+            CHECK(third.paragraphsFor("en").size() == 1);
+            if (!third.paragraphsFor("en").empty()) {
+                CHECK(third.paragraphsFor("en")[0] == "Третий текст");
+            }
+        }
+        RenderOptions options;
+        options.showArabic = false;
+        options.showTranslation = true;
+        options.translationLanguage = "en";
+        const RenderDocument doc = buildRenderDocument(section, options);
+        CHECK(doc.text.find(L"Hadith 1") == std::wstring::npos);
+        CHECK(doc.text.find(L"Хадис 1 — Title") != std::wstring::npos);
+        CHECK(doc.text.find(L"English text") != std::wstring::npos);
+        CHECK(doc.text.find(L"Second text") != std::wstring::npos);
+        CHECK(doc.text.find(L"Русский текст") == std::wstring::npos);
+        CHECK(doc.text.find(L"Третий текст") != std::wstring::npos);
+
+        setUiLanguage("en");
+        const RenderDocument enDoc = buildRenderDocument(section, options);
+        CHECK(enDoc.text.find(L"Hadith 1 — Title") != std::wstring::npos);
+        setUiLanguage("ru");
+    }
+    CHECK(sanitizeTranslationText(L"\uFDFA", "en")
+          == L"peace and blessings of Allah be upon him");
+    CHECK(sanitizeTranslationText(L"\uFDFA", "ru")
+          == L"мир ему и благословение Аллаха");
 }
 
 void testData(const HadithData &data) {
@@ -744,6 +866,8 @@ int main() {
     testStrictJson();
     testUtilAndJson();
     testSettings();
+    testLocalization();
+    testContentTranslations();
     testSanitizers();
     testSearchNormalization();
 
