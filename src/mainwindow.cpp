@@ -59,15 +59,17 @@ std::wstring searchExamplesLinkText() {
     return tr(
         L"Например: <a href=\"#0\">милость</a> · "
         L"<a href=\"#1\">терпение</a> · <a href=\"#2\">Аллах</a>",
-        L"Examples: <a href=\"#0\">mercy</a> · "
-        L"<a href=\"#1\">patience</a> · <a href=\"#2\">Allah</a>");
+        L"Examples (Russian): <a href=\"#0\">милость</a> · "
+        L"<a href=\"#1\">терпение</a> · <a href=\"#2\">Аллах</a>");
 }
 
 std::wstring searchExampleQuery(int index) {
+    // Search packs index Russian and Arabic, so example links must always run
+    // queries that exist in those packs regardless of the UI language.
     switch (index) {
-    case 0: return tr(L"милость", L"mercy");
-    case 1: return tr(L"терпение", L"patience");
-    default: return tr(L"Аллах", L"Allah");
+    case 0: return L"милость";
+    case 1: return L"терпение";
+    default: return L"Аллах";
     }
 }
 
