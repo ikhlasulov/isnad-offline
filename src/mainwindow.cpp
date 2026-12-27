@@ -257,6 +257,23 @@ void expandAllTreeItems(HWND tree, HTREEITEM item) {
         item = TreeView_GetNextSibling(tree, item);
     }
 }
+// Paints the SysLink background with the parent's system button face colour
+// instead of the default white window background.
+LRESULT CALLBACK linkSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
+                                  LPARAM lParam, UINT_PTR idSubClass,
+                                  DWORD_PTR) {
+    if (message == WM_ERASEBKGND) {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        return 1;
+    }
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, &linkSubclassProc, idSubClass);
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
 
 }  // namespace
 
@@ -741,6 +758,9 @@ void MainWindow::createControls() {
         reinterpret_cast<HMENU>(
             static_cast<INT_PTR>(IDC_SEARCH_EXAMPLES_LINK)),
         m_instance, nullptr);
+    if (m_searchExamplesLink) {
+        SetWindowSubclass(m_searchExamplesLink, &linkSubclassProc, 3, 0);
+    }
     m_searchList = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | LVS_REPORT
