@@ -357,7 +357,6 @@ bool MainWindow::create(int showCommand) {
             y = savedY;
         }
     }
-    if (screen) ReleaseDC(nullptr, screen);
 
     m_hwnd = CreateWindowExW(
         0, className(), brandTitle().c_str(),
