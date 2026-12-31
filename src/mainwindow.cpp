@@ -1184,8 +1184,10 @@ void MainWindow::updateSearchColumns() {
     int maxBookW = sx(130);
     if (dc && m_data) {
         for (const BookInfo &info : m_data->books()) {
+            const std::wstring title =
+                wide(info.titleFor(contentLanguage()));
             maxBookW = std::max(
-                maxBookW, measureTextWidth(dc, m_font, wide(info.title)));
+                maxBookW, measureTextWidth(dc, m_font, title));
         }
     }
     if (dc) ReleaseDC(m_hwnd, dc);
