@@ -206,16 +206,70 @@ LRESULT CALLBACK enterSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
 
+struct ReaderScrollState {
+    int wheelAccum = 0;
+};
+
+int readerVisibleLines(HWND hwnd) {
+    const int lineCount =
+        static_cast<int>(SendMessageW(hwnd, EM_GETLINECOUNT, 0, 0));
+    if (lineCount <= 1) return 1;
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE;
+    if (GetScrollInfo(hwnd, SB_VERT, &info) && info.nPage > 0
+        && info.nMax > 0) {
+        const double averageLineHeight =
+            static_cast<double>(info.nMax) / static_cast<double>(lineCount);
+        if (averageLineHeight > 0.0) {
+            const int lines = static_cast<int>(
+                static_cast<double>(info.nPage) / averageLineHeight);
+            if (lines > 0) return lines;
+        }
+    }
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    return std::max(1, static_cast<int>(rc.bottom - rc.top) / 20);
+}
+
+// Handles wheel scrolling by whole lines so RichEdit's built-in smooth-scroll
+// animation is not used (it stays enabled even when Windows animations are
+// turned off).
+void scrollReaderByWheel(HWND hwnd, WPARAM wParam, ReaderScrollState *state) {
+    const int delta = static_cast<short>(HIWORD(wParam));
+    if (delta == 0) return;
+    UINT linesPerNotch = 3;
+    if (!SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &linesPerNotch, 0)
+        || linesPerNotch == 0) {
+        linesPerNotch = 3;
+    }
+    const int linesPerStep = linesPerNotch == WHEEL_PAGESCROLL
+        ? readerVisibleLines(hwnd)
+        : static_cast<int>(linesPerNotch);
+    int accum = (state ? state->wheelAccum : 0)
+        + delta * std::max(1, linesPerStep);
+    const int lines = accum / WHEEL_DELTA;
+    if (state) state->wheelAccum = accum % WHEEL_DELTA;
+    if (lines != 0) SendMessageW(hwnd, EM_LINESCROLL, 0, -lines);
+}
+
 // Asks the window to check whether more hadiths should be lazily loaded when
 // the reading control is scrolled or navigated with the keyboard.
 LRESULT CALLBACK readerSubclassProc(HWND hwnd, UINT message, WPARAM wParam,
                                     LPARAM lParam, UINT_PTR idSubClass,
-                                    DWORD_PTR) {
-    if (message == WM_VSCROLL || message == WM_MOUSEWHEEL
-        || message == WM_KEYDOWN || message == WM_LBUTTONUP) {
+                                    DWORD_PTR refData) {
+    if (message == WM_MOUSEWHEEL) {
+        scrollReaderByWheel(hwnd, wParam,
+                            reinterpret_cast<ReaderScrollState *>(refData));
+        PostMessageW(GetParent(hwnd), kLazyLoadMessage, 0, 0);
+        return 0;
+    }
+    if (message == WM_VSCROLL || message == WM_KEYDOWN
+        || message == WM_LBUTTONUP) {
         PostMessageW(GetParent(hwnd), kLazyLoadMessage, 0, 0);
     } else if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(hwnd, &readerSubclassProc, idSubClass);
+        delete reinterpret_cast<ReaderScrollState *>(refData);
     }
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
@@ -795,7 +849,11 @@ HWND MainWindow::createReaderWindow(const RECT &rect, bool visible) {
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_READER)), m_instance,
         nullptr);
     if (!reader) return nullptr;
-    SetWindowSubclass(reader, &readerSubclassProc, 2, 0);
+    auto *scrollState = new ReaderScrollState();
+    if (!SetWindowSubclass(reader, &readerSubclassProc, 2,
+                           reinterpret_cast<DWORD_PTR>(scrollState))) {
+        delete scrollState;
+    }
     SendMessageW(reader, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     SendMessageW(reader, EM_SETUNDOLIMIT, 0, 0);
     SendMessageW(reader, EM_SETEVENTMASK, 0, ENM_SELCHANGE);
